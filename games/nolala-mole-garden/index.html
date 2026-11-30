@@ -608,27 +608,32 @@ let comboPulse = 0, chipPulse = 0, bgT = 0, lastTouch = false, overTitle = "게�
 
 // ---- 화면 배치: 3×3 구멍 + 꼬마 농부 자리 (세로 화면은 아래, 가로 화면은 왼쪽) ----
 const HUD_H = 60;
-const L = { cell: 80, gx: 0, gy: 0, fx: 0, fy: 0, fs: 1, portrait: true, chipX: 0, chipY: 0, hy: 0 };
+const L = { cell: 80, gx: 0, gy: 0, fx: 0, fy: 0, fs: 1, portrait: true, chipX: 0, chipY: 0, chipW: 86, hy: 0 };
+// 텃밭 판(흙밭 테두리 포함)은 구멍 3칸보다 크게 그려요: 좌우 0.12칸, 위 0.048칸, 아래 0.096칸 (drawScene의 rrect와 같은 값)
+const BED_SIDE = 0.12, BED_TOP = 0.048, BED_BOT = 0.096, BOARD_W = 3 + BED_SIDE * 2, BOARD_H = 3 + BED_TOP + BED_BOT;
 function layout() {
-  const top = HUD_H + 4, bot = H - 8, left = 8, right = W - 8;
+  // 판 전체가 HUD 아래부터 화면 아래 여백 12px 안에 들어가게 너비·높이 둘 다로 칸 크기를 정해요 (테두리 선 2px 여유)
+  const top = HUD_H + 6, bot = H - 12, left = 8, right = W - 8;
   L.portrait = H > W * 1.1;
   if (L.portrait) {
     const farmH = clamp(H * 0.16, 72, 120);
-    L.cell = Math.min(190, (right - left) / 3, (bot - top - farmH) / 3);
-    const gw = L.cell * 3;
-    L.gx = (W - gw) / 2; L.gy = top + Math.max(0, (bot - top - gw - farmH) / 2);
+    L.cell = Math.min(190, (right - left - 4) / BOARD_W, (bot - top - farmH - 4) / BOARD_H);
+    const gw = L.cell * 3, boardH = L.cell * BOARD_H;
+    L.gx = (W - gw) / 2; L.gy = top + 2 + L.cell * BED_TOP + Math.max(0, (bot - top - 4 - boardH - farmH) / 2);
+    const boardBot = L.gy + gw + L.cell * BED_BOT;
     L.fs = clamp(farmH / 112, 0.62, 1.05);
-    L.fx = L.gx + Math.min(gw * 0.18, 64); L.fy = L.gy + gw + farmH * 0.9;
-    L.chipX = L.fx + 44 * L.fs + 12; L.chipY = L.gy + gw + 12;
+    L.fx = L.gx + Math.min(gw * 0.18, 64); L.fy = boardBot + farmH * 0.88;
+    L.chipX = L.fx + 44 * L.fs + 12; L.chipY = boardBot + 10; L.chipW = 86;
     L.hy = L.gy + L.cell * 0.35;
   } else {
     const farmW = clamp(W * 0.18, 84, 150);
-    L.cell = Math.min(190, (bot - top) / 3, (right - left - farmW) / 3);
-    const gw = L.cell * 3;
-    L.gx = left + Math.max(0, (right - left - farmW - gw) / 2) + farmW; L.gy = top + Math.max(0, (bot - top - gw) / 2);
+    L.cell = Math.min(190, (bot - top - 4) / BOARD_H, (right - left - farmW - 4) / BOARD_W);
+    const gw = L.cell * 3, boardW = L.cell * BOARD_W, boardH = L.cell * BOARD_H;
+    const boardLeft = left + farmW + Math.max(0, (right - left - farmW - boardW) / 2);
+    L.gx = boardLeft + L.cell * BED_SIDE; L.gy = top + 2 + L.cell * BED_TOP + Math.max(0, (bot - top - 4 - boardH) / 2);
     L.fs = clamp(farmW / 132, 0.62, 1.05);
-    L.fx = L.gx - farmW / 2 - 4; L.fy = L.gy + gw * 0.5;
-    L.chipX = L.gx - farmW + 2; L.chipY = L.fy + 12;
+    L.fx = boardLeft - farmW / 2 - 2; L.fy = L.gy + gw * 0.42;
+    L.chipW = Math.min(86, farmW - 8); L.chipX = boardLeft - farmW + 2; L.chipY = L.fy + 12;
     L.hy = H * 0.42;
   }
 }
@@ -1037,8 +1042,8 @@ function drawScene() {
   hills(t * 14, L.hy + 34, 30, st.near, 4);
   drawNear(t);
   // 텃밭 (구멍 9개가 있는 흙밭)
-  const pad = L.cell * 0.12, gw = L.cell * 3;
-  rrect(L.gx - pad, L.gy - pad * 0.4, gw + pad * 2, gw + pad * 1.2, 22, C.bed, { outline: 3 });
+  const pad = L.cell * BED_SIDE, gw = L.cell * 3;
+  rrect(L.gx - pad, L.gy - L.cell * BED_TOP, gw + pad * 2, L.cell * BOARD_H, 22, C.bed, { outline: 3 });
   ctx.strokeStyle = shade(C.bed, -0.2); ctx.lineWidth = 2; ctx.beginPath();
   for (let r = 0; r < 3; r++) { const y = L.gy + r * L.cell + L.cell * 0.98; ctx.moveTo(L.gx + 6, y); ctx.lineTo(L.gx + gw - 6, y); }
   ctx.stroke();
@@ -1283,7 +1288,7 @@ function drawHUD() {
   if (combo >= 2) textOutline(`콤보 ${combo} ×${mult}`, W - 64, 46, Math.round(15 + comboPulse * 5), PAL.yellow, C.ink, "right");
 }
 function chip(k, label, color) {
-  const w = 86, h = 24;
+  const w = L.chipW, h = 24;
   const x = L.portrait ? L.chipX + (k % 2) * (w + 8) : L.chipX, y = L.portrait ? L.chipY + Math.floor(k / 2) * (h + 6) : L.chipY + k * (h + 5);
   const z = 1 + chipPulse * 0.08;
   ctx.save(); ctx.translate(x + w / 2, y + h / 2); ctx.scale(z, z);
@@ -1385,7 +1390,7 @@ function draw() {
   if (state === "play" && paused) drawPause();
   if (state === "over") {
     const where = bossBeaten ? (si === 3 ? `4단계 ${Math.floor(stageTime)}초 버팀` : "대왕 격파") : boss.on || phase === "bossIntro" ? "대왕 두더지" : `${si + 1}단계`;
-    drawOver(score, shownBest, [`도달 ${where} · 최고 콤보 ${maxCombo}`, `지킨 채소 ${totalKills}개${bossBeaten ? " · 대왕 격파!" : ""}`], overTitle);
+    drawOver(score, shownBest, [`도달 ${where} · 최고 콤보 ${maxCombo}`, `잡은 두더지 ${totalKills}마리${bossBeaten ? " · 대왕 격파!" : ""}`], overTitle);
   }
 }
 
