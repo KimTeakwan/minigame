@@ -511,7 +511,7 @@ const music = {
     const sp = 60 / this.song.bpm / 4; // 한 칸 = 16분음표
     while (this.next < audio.currentTime + 0.12) {
       const i = this.step % this.song.steps, when = this.next - audio.currentTime, s = this.song;
-      if (s.bass && s.bass[i]) tone(midi(s.bass[i]), sp * 1.8, "triangle", 0.05, 0, when);
+      if (s.bass && s.bass[i]) tone(midi(s.bass[i]), sp * 1.8, s.bassType || "triangle", s.bassType === "square" ? 0.03 : 0.05, 0, when);
       if (s.lead && s.lead[i]) tone(midi(s.lead[i]), sp * 0.9, s.type || "square", 0.022, 0, when);
       if (s.drum && s.drum[i]) noise(0.05, 0.045, when, s.drum[i] > 1 ? 4000 : 1200);
       this.step++; this.next += sp;
@@ -530,13 +530,17 @@ const PAL = { cream: "#FFF1D6", orange: "#FFB347", red: "#E85D4A", teal: "#3FA79
 const FUR = shade(PAL.orange, -0.3), BELLY = mix(PAL.cream, PAL.orange, 0.2), PINK = mix(PAL.red, PAL.cream, 0.5);
 const WOOD = mix(PAL.orange, PAL.cream, 0.45), STONE = mix(PAL.cream, PAL.line, 0.4), GOLD = shade(PAL.orange, 0.3);
 const OWL = mix(PAL.line, PAL.cream, 0.45), MILKW = shade(PAL.cream, 0.6);
+// 계단 10칸이 한 층이에요. 안에서는 칸(P.floor = 오른 칸 수)으로 세고, 화면에는 층으로 보여줘요.
+// 초당 4칸쯤 누르는 사람 기준: 2구역 약 1분, 3구역 약 2분, 4구역 약 3분, 100층 급식실 문 약 4분
+const SPF = 10;
+const stepOfFloor = (fl) => (fl - 1) * SPF, floorOf = (s) => 1 + Math.floor(Math.max(0, s) / SPF);
 const STAGES = [
-  { from: 0, name: "복도 계단", title: "복도 계단!", sub: "지그재그에 주의해요" },
-  { from: 16, name: "비 오는 옥상", title: "비 오는 옥상!", sub: "물웅덩이를 피해요" },
-  { from: 36, name: "껌 붙은 놀이터", title: "껌 붙은 놀이터!", sub: "끈끈이는 두 번 눌러요" },
-  { from: 61, name: "구름 위 급식실", title: "구름 위 급식실!", sub: "안개 속을 올라요" },
+  { from: 0, name: "복도 계단", title: "복도 계단!", sub: "지그재그에 주의해요" },                    // 1~30층
+  { from: stepOfFloor(31), name: "비 오는 옥상", title: "비 오는 옥상!", sub: "물웅덩이를 피해요" },     // 31~55층
+  { from: stepOfFloor(56), name: "껌 붙은 놀이터", title: "껌 붙은 놀이터!", sub: "끈끈이는 두 번 눌러요" }, // 56~77층
+  { from: stepOfFloor(78), name: "구름 위 급식실", title: "구름 위 급식실!", sub: "안개 속을 올라요" },   // 78층~ 끝없이 (100층에 급식실 문)
 ];
-const stageOf = (f) => (f >= 61 ? 3 : f >= 36 ? 2 : f >= 16 ? 1 : 0);
+const stageOf = (f) => (f >= STAGES[3].from ? 3 : f >= STAGES[2].from ? 2 : f >= STAGES[1].from ? 1 : 0);
 // 곡1 종소리풍(복도) · 곡2 비 오는 8비트(옥상·놀이터) · 곡3 급식실 행진곡(구름 위, 피버 때 더 빨라요)
 const SONG1 = { bpm: 120, steps: 32, type: "triangle",
   bass: [48, 0, 0, 0, 55, 0, 0, 0, 53, 0, 0, 0, 55, 0, 0, 0, 48, 0, 0, 0, 57, 0, 0, 0, 53, 0, 0, 0, 55, 0, 52, 0],
@@ -550,8 +554,24 @@ const SONG3 = { bpm: 145, steps: 32, type: "square",
   bass: [48, 0, 55, 0, 48, 0, 55, 0, 53, 0, 60, 0, 53, 0, 60, 0, 50, 0, 57, 0, 50, 0, 57, 0, 55, 0, 62, 0, 55, 0, 59, 0],
   lead: [72, 72, 0, 76, 79, 0, 76, 0, 77, 77, 0, 74, 81, 0, 0, 0, 74, 74, 0, 77, 81, 0, 77, 0, 79, 0, 83, 0, 84, 0, 0, 0],
   drum: [1, 0, 2, 2, 1, 0, 2, 0, 1, 0, 2, 2, 1, 0, 2, 0, 1, 0, 2, 2, 1, 0, 2, 0, 1, 0, 2, 2, 1, 2, 1, 2] };
-const FEVER_SONG = Object.assign({}, SONG3, { bpm: 172 });
-const SONGS = [SONG1, SONG2, SONG2, SONG3];
+// 같은 곡을 구역·선생님·피버 때 빠르기·조·악기(파형)·멜로디를 바꿔 써요 (곡은 3개 그대로)
+function variant(base, o) {
+  const v = Object.assign({}, base, o);
+  if (o.shift) v.lead = base.lead.map((n) => (n ? n + o.shift : 0));
+  return v;
+}
+const PLAY_SONG = variant(SONG2, { bpm: 136, shift: 5, type: "sawtooth", bassType: "square" });   // 놀이터: 곡2를 4도 위·톱니 소리로
+const FEVER_SONG = variant(SONG3, { bpm: 172, shift: 12, type: "triangle", bassType: "square",       // 피버: 곡3을 한 옥타브 위·빠르게
+  drum: [1, 2, 2, 2, 1, 2, 2, 2, 1, 2, 2, 2, 1, 2, 1, 2, 1, 2, 2, 2, 1, 2, 2, 2, 1, 2, 2, 2, 1, 1, 1, 2] });
+const TEACHER_SONG = variant(SONG3, { bpm: 150, type: "square", bassType: "square",                  // 선생님 초록 불: 째깍째깍 행진
+  lead: [84, 0, 0, 0, 79, 0, 0, 0, 84, 0, 0, 0, 79, 0, 0, 0, 84, 0, 0, 0, 79, 0, 0, 0, 86, 0, 84, 0, 79, 0, 0, 0],
+  drum: [1, 0, 2, 0, 1, 0, 2, 2, 1, 0, 2, 0, 1, 0, 2, 2, 1, 0, 2, 0, 1, 0, 2, 2, 1, 2, 1, 2, 1, 2, 2, 2] });
+const WARN_SONG = variant(TEACHER_SONG, { bpm: 210, type: "sawtooth",                                // 노란 불: 빨라지며 올라가는 경고음
+  lead: [72, 73, 74, 75, 76, 77, 78, 79, 80, 81, 82, 83, 84, 85, 86, 87, 72, 73, 74, 75, 76, 77, 78, 79, 80, 81, 82, 83, 84, 85, 86, 87] });
+const RED_SONG = variant(SONG1, { bpm: 70, type: "sine", bassType: "sine",                           // 빨간 불: 숨죽인 낮은 울림
+  lead: [96, 0, 0, 0, 0, 0, 0, 0, 96, 0, 0, 0, 0, 0, 0, 0, 96, 0, 0, 0, 0, 0, 0, 0, 96, 0, 0, 0, 0, 0, 0, 0],
+  bass: [36, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 37, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], drum: null });
+const SONGS = [SONG1, SONG2, PLAY_SONG, SONG3];
 
 // 효과음 8가지: 오르기 · 방향 바꾸기 · 아이템 · 호루라기 · 콤보 · 추락 · 구역 클리어 · 피버
 const SCALE = [0, 2, 4, 7, 9];
@@ -575,14 +595,18 @@ const SFX = {
 };
 
 // 규칙 숫자 (game.json 조작법과 맞춰요)
-const PRACTICE = 16;        // 복도 계단(15층까지)은 연습: 틀려도 떨어지지 않고 시간 막대만 조금 줄어요
-const GAIN = 0.065;         // 한 칸 오를 때 시간 막대 충전
+const PRACTICE = stepOfFloor(6); // 5층까지는 연습: 틀려도 떨어지지 않고 시간 막대만 조금 줄어요
+const GAIN = 0.05;          // 한 칸 오를 때 시간 막대 충전
+const DRAIN0 = 0.07, DRAIN_MAX = 0.18, DRAIN_STEPS = 300; // 시간 막대 감소(초당): 300칸까지 점점 빨라지고 그 뒤로는 그대로
 const COMBO_GAP = 1.0;      // 이 시간 안에 다시 올라야 콤보가 이어져요
 const RED_TIME = 1.2, RED_GRACE = 0.15, CRUMBLE_TIME = 1.1, SLIP_WIN = 0.32;
-const SHOES_TIME = 12, CLOCK_TIME = 10, FEVER_TIME = 8, RUSH_TIME = 5, DOOR_FLOOR = 100;
+const SHOES_TIME = 12, CLOCK_TIME = 10, FEVER_TIME = 8, RUSH_TIME = 5, DOOR_FLOOR = stepOfFloor(100);
 const IT = { MILK: 1, SHOES: 2, SHIELD: 3, STAR: 4, CLOCK: 5, RUSH: 6 };
-const evFloor = (k) => (k < 3 ? [11, 29, 50][k] : 85 + (k - 3) * 20); // 호루라기 선생님이 나오는 층
-const evLights = (k) => (k < 3 ? k + 1 : k % 2 ? 2 : 3);              // 빨간 불 횟수 (세 번째는 삑삑삑 판)
+const ITEM_RATE = 0.032;    // 칸마다 아이템이 놓일 확률
+const FIXED_ITEMS = { 6: 1, 60: 4, 140: 2, 250: 3, 330: 5 }; // 처음 보는 아이템은 정해진 칸에 (우유팩→별→운동화→뚜껑→시계)
+const evAt = (k) => (k < 4 ? [26, 51, 73, 92][k] : 120 + (k - 4) * 20); // 호루라기 선생님이 나오는 층 (구역 끝마다, 끝없는 구간은 20층마다)
+const evFloor = (k) => stepOfFloor(evAt(k));
+const evLights = (k) => (k < 3 ? k + 1 : k % 2 ? 2 : 3);                 // 빨간 불 횟수 (세 번째는 삑삑삑 판)
 
 // 계단: 고리 버퍼(앞 44칸을 미리 만들고, 지나간 칸은 돌려 써요)
 const RING = 96, T_NORMAL = 0, T_PUDDLE = 1, T_GUM = 2, T_CRUMBLE = 3;
@@ -597,17 +621,25 @@ const ev = { on: false, phase: "", t: 0, dur: 0, lights: 1, n: 0, caught: 0, cau
 let stage = 0, prevStage = 0, bgFade = 0, camX = 0, camY = 0, tb = 1, playT = 0, combo = 0, comboT = 0, bestCombo = 0, itemsGot = 0;
 let shield = false, shoesT = 0, clockT = 0, feverT = 0, rushT = 0, evIdx = 0, overT = 0, recordShown = false, isRecord = false;
 let genTop = 0, runDir = 1, runLeft = 0, feverPending = false, doorDone = false, bannerQ = -1, hintBtn = -1, hintT = 0;
-let autoOn = false, autoT = 0, timeAll = 0, blinkT = 0, overLines = [], overTitle = "";
+let autoOn = false, autoGap = 0.2, autoT = 0, timeAll = 0, blinkT = 0, overLines = [], overTitle = "";
 const judgeS = { s: "", c: "#fff", t: 0 };
 const btnGlow = [0, 0];
 
 // 화면 크기에 맞춘 세계 크기 (U = 계단 한 칸 기준 길이)
-let U = 40, SW = 36, SH = 22, TW = 42, anchorY = 300, hudB = 110, titleBottom = 0;
+let U = 40, SW = 36, SH = 22, TW = 42, anchorY = 300, hudB = 110;
+const TC = { w: 0, x: 0, top: 0, h: 0, s1: 14, s2: 20, s3: 14, s4: 14, gap: 8 }; // 시작 카드 자리 (화면 아래쪽)
 function layout() {
   U = clamp(Math.min(W / 7, H / 11), 30, 64);
   SW = U * 0.9; SH = U * 0.58; TW = U * 1.08;
   anchorY = H * (W > H ? 0.68 : 0.64);
-  if (state === "title") anchorY = Math.min(H - U * 0.5, Math.max(anchorY, titleBottom + U * 1.3));
+  if (state !== "title") return;
+  // 시작 화면: 카드는 아래에 두고, 위쪽으로 도토리와 계단이 보이게 해요
+  const sc = Math.min(1, W / 420, H / 640), fz = (n) => Math.max(14, Math.round(n * sc));
+  TC.s1 = fz(18); TC.s2 = fz(36); TC.s3 = fz(16); TC.s4 = fz(17); TC.gap = fz(9);
+  TC.w = Math.min(W - 32, 430); TC.x = (W - TC.w) / 2;
+  TC.h = TC.gap * 1.5 + TC.s1 + TC.s2 * 1.2 + TC.gap + TC.s3 * 3 + TC.s4 * 1.8 + TC.gap;
+  TC.top = Math.max(64, H - TC.h - Math.max(12, H * 0.03));
+  anchorY = Math.max(U * 2.2, Math.min(H * 0.5, TC.top - U * 0.55));
 }
 const sxOf = (x) => W / 2 + (x - camX) * SW;
 const syOf = (y) => anchorY - (y - camY) * SH;
@@ -616,15 +648,13 @@ function rnd(n) { return (Math.random() * n) | 0; }
 
 function runLen(f) { // 한 방향으로 몇 칸 이어질지: 처음엔 길게, 구역이 바뀔수록 자주 꺾여요
   const s = stageOf(f);
-  if (s === 0) return f <= 1 ? 7 : f < 10 ? 4 + rnd(3) : 3 + rnd(3);
+  if (s === 0) return f <= 1 ? 7 : f < 40 ? 4 + rnd(3) : f < 130 ? 3 + rnd(3) : 2 + rnd(3);
   if (s === 1) return 2 + rnd(4);
   if (s === 2) return 1 + rnd(4);
   return 1 + rnd(3);
 }
 function pickItem(f) {
-  if (f === 6) return IT.MILK; // 처음 보는 아이템은 정해진 자리에 놓아요 (우유팩 → 별 → 운동화)
-  if (f === 24) return IT.STAR;
-  if (f === 40) return IT.SHOES;
+  if (FIXED_ITEMS[f]) return FIXED_ITEMS[f];
   const r = Math.random() * 100;
   return r < 34 ? IT.MILK : r < 52 ? IT.CLOCK : r < 68 ? IT.SHOES : r < 84 ? IT.SHIELD : IT.STAR;
 }
@@ -641,15 +671,21 @@ function genStep(i) {
       else if (r < (sg === 2 ? 0.3 : 0.21)) s.type = T_CRUMBLE;
     }
   }
-  if (i === 6 || i === 24 || i === 40) s.type = T_NORMAL;
-  if (s.type === T_NORMAL && i > 4 && (i === 6 || i === 24 || i === 40 || Math.random() < 0.075)) s.item = pickItem(i);
+  const fixed = !!FIXED_ITEMS[i];
+  if (fixed) s.type = T_NORMAL;
+  if (s.type === T_NORMAL && i > 4 && (fixed || Math.random() < ITEM_RATE)) s.item = pickItem(i);
 }
 function genAhead() { while (genTop < P.floor + 44) genStep(++genTop); }
 function regenFrom(f, straight) { genTop = f; runDir = st(f).dir; runLeft = straight ? 99 : 1 + rnd(2); genAhead(); }
-function curSong() { return feverT > 0 ? FEVER_SONG : SONGS[stage]; }
-function setSong(s) { if (ev.on && ev.phase === "red") return; if (music.song !== s || !music.on) music.start(s); }
+function curSong() { // 선생님 불빛 > 피버 > 구역 순으로 곡이 바뀌어요
+  if (ev.on && ev.phase === "red") return RED_SONG;
+  if (ev.on && ev.phase === "yellow") return WARN_SONG;
+  if (ev.on && ev.phase !== "exit") return TEACHER_SONG;
+  return feverT > 0 ? FEVER_SONG : SONGS[stage];
+}
+function syncSong() { const s = curSong(); if (music.song !== s || !music.on) music.start(s); }
 function mult() { return (combo >= 30 ? 3 : combo >= 10 ? 2 : 1) * (rushT > 0 ? 2 : 1) * (feverT > 0 ? 3 : 1); }
-function drainRate() { return (0.11 + 0.23 * Math.min(1, P.floor / 110)) * (playT < 10 ? 0.6 : 1); } // 점점 빨라지되 한계가 있어요
+function drainRate() { return (DRAIN0 + (DRAIN_MAX - DRAIN0) * Math.min(1, P.floor / DRAIN_STEPS)) * (playT < 10 ? 0.6 : 1); } // 점점 빨라지되 한계가 있어요
 function judge(s, c, t = 1.1) { judgeS.s = s; judgeS.c = c; judgeS.t = t; }
 function confetti() {
   const cs = [PAL.red, PAL.orange, PAL.teal, PAL.sky, PAL.cream];
@@ -680,7 +716,7 @@ function endGame() {
   state = "over"; overT = 0; music.stop(); ev.on = false;
   const prev = best; best = Math.max(best, score); isRecord = score > prev && prev > 0;
   overTitle = isRecord ? "신기록이에요!" : P.fail === "time" ? "시간이 다 됐어요" : P.fail === "crumble" ? "계단이 무너졌어요" : "앗, 떨어졌어요";
-  overLines = [`도달 구역 ${stage + 1}/4 · ${P.floor}층`, `최고 콤보 ${bestCombo}`, `먹은 아이템 ${itemsGot}개`];
+  overLines = [`도달 구역 ${stage + 1}/4 · ${floorOf(P.floor)}층`, `최고 콤보 ${bestCombo}`, `먹은 아이템 ${itemsGot}개`];
   GameSDK.submitScore(score);
   if (isRecord) { celebrate(GOLD); SFX.clear(); }
 }
@@ -782,14 +818,13 @@ function takeItem(s, f) {
 function startFever() {
   feverT = FEVER_TIME; P.cheer = 1; SFX.fever(); flash(GOLD, 0.25); zoomPunch(1.06, 0.25); hitStop(0.06);
   judge("점심 종 피버! 점수 ×3", GOLD, 1.5);
-  regenFrom(P.floor, true); setSong(FEVER_SONG);
+  regenFrom(P.floor, true);
 }
-function endFever() { feverT = 0; regenFrom(P.floor + 1, false); setSong(curSong()); }
+function endFever() { feverT = 0; regenFrom(P.floor + 1, false); }
 function stageClear(ns) {
   prevStage = stage; stage = ns; bgFade = 1;
   celebrate(PAL.cream); SFX.clear(); judge(`${STAGES[ns - 1].name} 통과!`, GOLD, 1.3);
   if (ev.on) bannerQ = ns; else banner(STAGES[ns].title, STAGES[ns].sub, 2.2);
-  if (feverT <= 0) setSong(SONGS[ns]);
 }
 /* 호루라기 선생님: 초록 → 노랑(곧 삑!) → 빨강(1.2초 멈춤). 빨간 불에 누르면 시간 막대가 크게 줄어요 */
 function startEvent() {
@@ -804,11 +839,11 @@ function updateEvent(gdt) {
   if (ev.phase === "enter" && ev.t >= 0.8) evGreen(true);
   else if (ev.phase === "green" && ev.t >= ev.dur) { ev.phase = "yellow"; ev.t = 0; }
   else if (ev.phase === "yellow" && ev.t >= 0.5) {
-    ev.phase = "red"; ev.t = 0; ev.caughtNow = false; music.stop();
+    ev.phase = "red"; ev.t = 0; ev.caughtNow = false;
     SFX.whistle(ev.fast ? 3 : 1); flash(PAL.red, 0.12); shake(3, 0.1);
     judge(ev.fast ? "삑삑삑! 멈춰요!" : "삑! 멈춰요!", PAL.red, RED_TIME);
   } else if (ev.phase === "red" && ev.t >= RED_TIME) {
-    ev.n++; ev.phase = "go"; music.start(curSong());
+    ev.n++; ev.phase = "go";
     if (!ev.caughtNow) { rushT = RUSH_TIME; burst(sxOf(P.x), syOf(P.y) - U * 0.5, PAL.orange, 12, 220); }
     if (ev.n >= ev.lights) { // 선생님 통과 (격파)
       ev.phase = "exit"; ev.t = 0; celebrate(PAL.cream); SFX.clear();
@@ -884,9 +919,9 @@ function updateDemo(gdt) { // 시작 화면 뒤: 도토리가 혼자 계단을 �
     P.face = nx.dir; if (nx.item) { burst(sxOf(nx.gx), syOf(P.floor + 1) - U * 0.6, GOLD, 8, 150); nx.item = 0; }
     moveTo(P.floor + 1, 1);
     if (nx.type === T_CRUMBLE) nx.crack = 0.001;
-    const ns = stageOf(P.floor);
+    const ns = Math.floor(P.floor / 22) % 4; // 시작 화면에선 22칸마다 네 구역 배경을 차례로 보여줘요
     if (ns !== stage) { prevStage = stage; stage = ns; bgFade = 1; P.cheer = 0.8; }
-    if (P.floor >= 74) resetRun();
+    if (P.floor >= 88) { resetRun(); prevStage = 3; bgFade = 1; }
   }
 }
 function update(dt) {
@@ -917,17 +952,18 @@ function update(dt) {
   if (!hold) { comboT += gdt; if (combo > 0 && comboT > COMBO_GAP) combo = 0; }
   if (P.slip > 0 && !hold) { P.slip -= gdt; if (P.slip <= 0) slipNow(); }
   if (ev.on) updateEvent(gdt);
+  syncSong();
   if (st(P.floor).gone) startFall(0, "crumble");
   else if (tb <= 0) { tb = 0; startFall(0, "time"); }
-  if (autoOn && !P.fail && P.hopT >= 1) { // 검수용 자동 오르기 (__studio.auto)
+  if (autoOn && !P.fail) { // 검수용 자동 오르기 (__studio.auto): autoGap초마다 맞는 버튼을 눌러요
     autoT -= gdt;
-    if (autoT <= 0 && !(ev.on && (ev.phase === "red" || ev.phase === "yellow"))) { autoT = 0.2; press(st(P.floor + 1).dir !== P.face); }
+    if (autoT <= 0 && !(ev.on && (ev.phase === "red" || ev.phase === "yellow"))) { autoT += autoGap; if (autoT < 0) autoT = 0; press(st(P.floor + 1).dir !== P.face); }
   }
   updateCam(gdt);
 }
 /* ===== 그리기: 배경 (먼 겹은 느리게, 가까운 겹은 빠르게 흘러내려요) ===== */
 const C = {
-  winFrame: mix(PAL.cream, PAL.teal, 0.35), city1: mix(PAL.line, PAL.sky, 0.6), city2: mix(PAL.line, PAL.sky, 0.3),
+  winFrame: mix(PAL.cream, PAL.teal, 0.35), city1: mix(PAL.line, PAL.sky, 0.6), city2: mix(PAL.line, PAL.sky, 0.3), rail: mix(PAL.line, PAL.teal, 0.35),
   sun: mix(PAL.cream, PAL.orange, 0.35), swing: mix(PAL.line, PAL.red, 0.3), fog: mix(PAL.sky, PAL.cream, 0.6),
   cloud1: shade(PAL.sky, 0.75), cloud2: shade(PAL.sky, 0.9), rain: shade(PAL.sky, 0.4), dark: shade(PAL.line, -0.2),
 };
@@ -973,15 +1009,32 @@ function cityRow(off, base, cw, col, win) { // 옥상 먼 겹: 도시
     for (let r = 0; r < 4; r++) for (let c = 0; c < 2; c++) if ((h + r * 3 + c) % 4 === 0) ctx.fillRect(x + 6 + c * cw * 0.42, base - bh + 8 + r * U * 0.4, cw * 0.18, U * 0.16);
   }
 }
-function rain(bx, by) { // 옥상 가까운 겹: 빗줄기
-  ctx.strokeStyle = C.rain; ctx.lineWidth = 2; ctx.beginPath();
-  const pw = W + 60, ph = H + 60;
-  for (let i = 0; i < 48; i++) {
-    const rx = (((i * 137.5 - bx * 0.6 - timeAll * 90) % pw) + pw) % pw - 30;
-    const ry = (((i * 89.3 + by * 0.6 + timeAll * (640 + (i % 5) * 70)) % ph) + ph) % ph - 30;
-    ctx.moveTo(rx, ry); ctx.lineTo(rx - 6, ry + 18);
+function rain(bx, by, n, f, len, lw, spd, col) { // 옥상 빗줄기 (f가 클수록 가깝고 굵고 빨라요)
+  ctx.strokeStyle = col; ctx.lineWidth = lw; ctx.lineCap = "round"; ctx.beginPath();
+  const pw = W + 80, ph = H + 80;
+  for (let i = 0; i < n; i++) {
+    const rx = (((i * 137.5 + f * 300 - bx * f - timeAll * spd * 0.15) % pw) + pw) % pw - 40;
+    const ry = (((i * 89.3 + by * f + timeAll * (spd + (i % 5) * 70)) % ph) + ph) % ph - 40;
+    ctx.moveTo(rx, ry); ctx.lineTo(rx - len * 0.3, ry + len);
   }
   ctx.stroke();
+}
+function railCell(x, y, h) { // 옥상 가까운 겹: 난간·물탱크·안테나
+  if (h % 3 === 0) return;
+  const w = U * 3.2, top = y + U * 1.4;
+  if (h % 4 === 1) { // 물탱크
+    rrect(x + U * 0.5, top - U * 1.15, U * 1.2, U * 1.05, U * 0.25, C.city2, { outline: 2, line: PAL.line });
+    ctx.fillStyle = C.city1; ctx.fillRect(x + U * 0.62, top - U * 0.8, U * 0.96, U * 0.08); ctx.fillRect(x + U * 0.62, top - U * 0.5, U * 0.96, U * 0.08);
+  } else if (h % 4 === 2) { // 안테나
+    ctx.strokeStyle = C.city2; ctx.lineWidth = 3; ctx.beginPath();
+    ctx.moveTo(x + U * 2.4, top); ctx.lineTo(x + U * 2.4, top - U * 1.5); ctx.moveTo(x + U * 2.0, top - U * 1.2); ctx.lineTo(x + U * 2.8, top - U * 1.2);
+    ctx.moveTo(x + U * 2.15, top - U * 0.85); ctx.lineTo(x + U * 2.65, top - U * 0.85); ctx.stroke();
+    ctx.fillStyle = PAL.red; ctx.beginPath(); circ(x + U * 2.4, top - U * 1.55, U * 0.08); ctx.fill();
+  }
+  ctx.fillStyle = C.rail; // 난간
+  for (let k = 0; k <= 4; k++) ctx.fillRect(x + (k * w) / 4 - 2, top, 4, U * 0.85);
+  ctx.fillRect(x - 3, top, w + 6, U * 0.13); ctx.fillRect(x - 3, top + U * 0.45, w + 6, U * 0.08);
+  ctx.fillStyle = C.rain; ctx.fillRect(x - 3, top, w + 6, 2); // 젖은 난간 반짝임
 }
 function swingRow(off, base, cw) { // 놀이터 먼 겹: 그네
   const x0 = -(((off % cw) + cw) % cw), w = U * 2.6, hh = U * 2.1;
@@ -1022,13 +1075,15 @@ function drawStageBG(si) {
   if (si === 0) { // 복도: 크림 벽 + 먼 창문 + 가까운 사물함
     ctx.globalAlpha = bgA * 0.55; grid(bx * 0.15, by * 0.15, U * 3.6, U * 3.2, winCell);
     ctx.globalAlpha = bgA * 0.45; grid(bx * 0.45, by * 0.45, U * 5.2, U * 2.7, lockerCell);
-  } else if (si === 1) { // 옥상: 회색 하늘 + 먼 도시 + 가까운 빗줄기
-    const sink = clamp((camY - 16) * SH * 0.1, 0, H * 0.6);
+  } else if (si === 1) { // 옥상: 회색 하늘 + 먼 도시 + 가까운 난간·굵은 빗줄기
+    const sink = clamp((camY - STAGES[1].from) * SH * 0.03, 0, H * 0.5);
     ctx.globalAlpha = bgA * 0.5; cityRow(bx * 0.05, H * 0.86 + sink * 0.6, U * 1.1, C.city1, false);
     ctx.globalAlpha = bgA * 0.85; cityRow(bx * 0.12, H * 0.98 + sink, U * 1.5, C.city2, true);
-    ctx.globalAlpha = bgA * 0.55; rain(bx, by);
+    ctx.globalAlpha = bgA * 0.5; rain(bx, by, 44, 0.6, 18, 2, 640, C.rain);
+    ctx.globalAlpha = bgA * 0.55; grid(bx * 0.5, by * 0.5, U * 4.4, U * 3.4, railCell);
+    ctx.globalAlpha = bgA * 0.45; rain(bx, by, 16, 1.1, 36, 4, 1050, PAL.cream);
   } else if (si === 2) { // 놀이터: 노을 + 먼 그네 + 가까운 미끄럼틀 기둥
-    const sink = clamp((camY - 36) * SH * 0.1, 0, H * 0.6);
+    const sink = clamp((camY - STAGES[2].from) * SH * 0.03, 0, H * 0.5);
     ctx.globalAlpha = bgA * 0.9; ctx.fillStyle = C.sun; ctx.beginPath(); ctx.arc(W * 0.7, H * 0.66 + sink * 0.4, U * 1.5, 0, TAU); ctx.fill();
     ctx.globalAlpha = bgA * 0.8; swingRow(bx * 0.12, H * 0.95 + sink, U * 4.6);
     ctx.globalAlpha = bgA * 0.5; poles(bx * 0.5, by * 0.5, U * 6.5);
@@ -1115,12 +1170,35 @@ function drawStep(s, x, y, i) {
     ctx.globalAlpha = a; ctx.fillStyle = C.cloud2; ctx.beginPath(); ctx.ellipse(x - tw * 0.13, y + tt * 0.35, tw * 0.1, tt * 0.2, 0, 0, TAU); ctx.fill();
     const d = (timeAll * 1.3 + i * 0.37) % 1;
     ctx.fillStyle = PAL.sky; ctx.beginPath(); circ(x + tw * 0.25, y - d * U * 0.35, U * 0.045); circ(x - tw * 0.28, y - ((d + 0.5) % 1) * U * 0.3, U * 0.035); ctx.fill();
+    ctx.strokeStyle = C.cloud2; ctx.lineWidth = 1.5; // 빗방울 물결
+    for (let k = 0; k < 2; k++) {
+      const p = (timeAll * 0.9 + i * 0.29 + k * 0.5) % 1;
+      ctx.globalAlpha = a * (1 - p); ctx.beginPath(); ctx.ellipse(x + (k ? -1 : 1) * tw * 0.12, y + tt * 0.5, tw * (0.05 + p * 0.22), tt * (0.1 + p * 0.38), 0, 0, TAU); ctx.stroke();
+    }
+    const tw2 = Math.sin(timeAll * 6 + i * 1.7); // 반짝
+    if (tw2 > 0.2) { ctx.globalAlpha = a; ctx.fillStyle = MILKW; starPath(x + tw * 0.18, y + tt * 0.2, U * 0.1 * tw2, 4, 0.3); ctx.fill(); }
   } else if (s.type === T_GUM) { // 껌 덩어리 + 끈
     ctx.strokeStyle = PINK; ctx.lineWidth = 2; ctx.beginPath();
     ctx.moveTo(x - tw * 0.02, y + tt * 0.4); ctx.quadraticCurveTo(x - tw * 0.18, y - U * 0.14, x - tw * 0.32, y + tt * 0.3); ctx.stroke();
     blob(x + tw * 0.1, y + tt * 0.35, U * 0.19, U * 0.1, PINK, { outline: 1.5, line: PAL.line });
   }
+  if (stage === 1 && !s.gone) { // 옥상: 계단 위로 튀는 빗방울
+    const p = (timeAll * 1.7 + i * 0.61) % 1;
+    if (p < 0.3) {
+      ctx.strokeStyle = C.cloud2; ctx.lineWidth = 1.5; ctx.globalAlpha = 1 - p / 0.3; ctx.beginPath();
+      const sx = x + (((i * 37) % 7) - 3) * tw * 0.1, r = U * (0.05 + p * 0.35);
+      ctx.moveTo(sx - r, y - r * 0.2); ctx.lineTo(sx - r * 0.4, y - r * 0.8); ctx.moveTo(sx + r, y - r * 0.2); ctx.lineTo(sx + r * 0.4, y - r * 0.8); ctx.stroke();
+    }
+  }
   ctx.globalAlpha = 1;
+  const sa = state === "title" ? 1 : clamp((y - hudB - 10) / 30, 0, 1); // 점수판 밑으로 들어가면 흐려져요
+  if (i > 0 && i % SPF === 0 && sa > 0 && !s.gone) { // 층 표지판
+    const w = Math.max(46, U * 1.15), h = Math.max(20, U * 0.42), px = x + s.dir * (tw * 0.5 + w * 0.55);
+    ctx.globalAlpha = sa;
+    rrect(px - w / 2, y + U * 0.25 - h / 2, w, h, 6, PAL.teal, { outline: 2, line: PAL.line });
+    text(`${floorOf(i)}층`, px, y + U * 0.25 + 1, Math.max(14, Math.round(U * 0.28)), "center", "bold", PAL.cream);
+    ctx.globalAlpha = 1;
+  }
   if (s.item) drawItem(s.item, x, y - U * 0.55 + Math.sin(timeAll * 4 + i) * U * 0.06, U * 0.25);
 }
 function drawGround() { // 0층: 복도 바닥
@@ -1302,7 +1380,7 @@ function drawHUD() {
   drawIcon(IT.CLOCK, bx - 13, by + bh / 2, 10);
   if (frozen) text(feverT > 0 ? "피버! 멈춤" : "멈춤", bx + bw / 2, by + bh / 2 + 1, 14, "center", "bold", PAL.cream);
   const fs = fitSize(16);
-  textOutline(W < 420 ? `${P.floor}층` : `${P.floor}층 · ${STAGES[stage].name}`, 14, 66, fs, PAL.cream, PAL.line, "left");
+  textOutline(W < 420 ? `${floorOf(P.floor)}층` : `${floorOf(P.floor)}층 · ${STAGES[stage].name}`, 14, 66, fs, PAL.cream, PAL.line, "left");
   if (combo >= 2) { const m = mult(); textOutline(m > 1 ? `콤보 ${combo} ×${m}` : `콤보 ${combo}`, W - 14, 66, fs, combo >= 10 ? GOLD : PAL.cream, PAL.line, "right"); }
   let cx = 12; // 아이템 효과 칩
   if (shield) cx = chip(cx, IT.SHIELD, "");
@@ -1344,25 +1422,21 @@ function textFit(s, x, y, size, maxW, color) {
   while (size > 14 && ctx.measureText(s).width > maxW) { size--; ctx.font = `${size}px ${FONT}`; }
   text(s, x, y, size, "center", "normal", color);
 }
-function drawTitleCard() { // 카드는 음소거 버튼 아래(64px)부터, 뒤로 도토리가 계단을 뛰어 올라요
-  const sc = Math.min(1, W / 420, H / 560), fz = (n) => Math.max(14, Math.round(n * sc));
-  const w = Math.min(W - 32, 430), x = (W - w) / 2, top = 64;
-  const s1 = fz(20), s2 = fz(38), s3 = fz(16), s4 = fz(17), gap = fz(10);
-  const h = gap * 1.6 + s1 + s2 * 1.25 + gap + s3 * 3 + s4 * 1.9 + gap;
+function drawTitleCard() { // 카드는 화면 아래쪽(layout의 TC), 위로 도토리가 계단을 뛰어 올라요
+  const { w, x, top, h, s1, s2, s3, s4, gap } = TC;
   panel(x, top, w, h, PAL.cream, { line: PAL.line });
-  let y = top + gap * 1.6 + s1 / 2;
+  let y = top + gap * 1.5 + s1 / 2;
   text("헐레벌떡 노라라", W / 2, y, s1, "center", "bold", PAL.teal);
-  y += s1 / 2 + s2 * 0.65;
+  y += s1 / 2 + s2 * 0.6;
   textOutline("급식실 계단 오르기", W / 2, y, fitTitle("급식실 계단 오르기", s2, w - 28), PAL.orange, PAL.line);
   y += s2 * 0.6 + gap + s3 * 0.75;
   textFit("←(왼쪽 탭) 바라보는 쪽으로 오르기", W / 2, y, s3, w - 24, PAL.line);
   y += s3 * 1.5;
   textFit("→(오른쪽 탭) 방향 바꿔 오르기", W / 2, y, s3, w - 24, PAL.line);
-  y += s3 * 0.75 + s4 * 0.95;
+  y += s3 * 0.75 + s4 * 0.9;
   ctx.globalAlpha = 0.65 + 0.35 * Math.sin(performance.now() / 260);
   text("탭하거나 스페이스를 눌러 시작", W / 2, y, s4, "center", "bold", PAL.red);
   ctx.globalAlpha = 1;
-  titleBottom = top + h;
 }
 function drawPause() {
   ctx.fillStyle = "rgba(30,22,40,.5)"; ctx.fillRect(0, 0, W, H);
@@ -1397,13 +1471,13 @@ function jumpTo(f) {
   evIdx = 0; while (evFloor(evIdx) <= f) evIdx++;
   ev.on = false; bannerQ = -1; feverT = 0; doorDone = f >= DOOR_FLOOR;
   stage = prevStage = stageOf(f); bgFade = 0; camX = P.x + P.face * camLead(); camY = f;
-  clearDirector(); banner(STAGES[stage].title, STAGES[stage].sub, 2.2); setSong(SONGS[stage]);
+  clearDirector(); banner(STAGES[stage].title, STAGES[stage].sub, 2.2); syncSong();
 }
 window.__studio = {
   info: () => ({ state, stage: stage + 1, stages: STAGES.length, floor: P.floor, score, combo, timeBar: Math.round(tb * 100) / 100,
-    teacher: ev.on ? ev.phase : "", nextTeacherFloor: evFloor(evIdx), fever: feverT > 0, shield, items: itemsGot, paused, auto: autoOn }),
+    floorShown: floorOf(P.floor), playTime: Math.round(playT), teacher: ev.on ? ev.phase : "", nextTeacherFloor: evAt(evIdx), fever: feverT > 0, shield, items: itemsGot, paused, auto: autoOn }),
   stage: (n) => { if (state !== "play") startGame(); jumpTo(STAGES[clamp(Math.round(n) - 1, 0, STAGES.length - 1)].from); },
-  auto: (on = true) => { autoOn = !!on; }, // 검수용: 맞는 버튼을 자동으로 눌러요 (빨간 불엔 멈춰요)
+  auto: (on = true, gap = 0.2) => { autoOn = !!on; autoGap = Math.max(0.05, +gap || 0.2); autoT = 0; }, // 검수용: gap초마다 맞는 버튼을 눌러요 (노랑·빨간 불엔 멈춰요)
 };
 resetRun();
 // ---- 여기까지 ----
