@@ -549,9 +549,10 @@ const WORLDS = [
   { name: "북극 정거장", sub: "얼음이 깨져요" },
 ];
 const HATS = ["", "털모자", "선장 모자", "꼬마 왕관", "얼음 왕관"];
-const TOTAL_TIME = 360, LAST = 19; // 6분, 판 20개 (월드마다 5판, 마지막 판이 보스)
+const TOTAL_TIME = 420, LAST = 19; // 7분 (판이 커져서 6분에서 늘렸어요), 판 20개 (월드마다 5판, 마지막 판이 보스)
 
-// 배경 음악: 곡1 포근한 종소리(월드 1~2), 곡2 통통 튀는 곡(월드 3~4), 보스는 곡2를 낮게
+// 배경 음악: 곡1 포근한 종소리(월드 1, 눈밭은 높고 조금 빠르게), 곡2 통통 튀는 곡(월드 3, 북극 정거장은 낮게),
+// 보스는 곡2를 더 낮게, 심술쟁이가 화나면 더 빠르게
 const SONG1 = { bpm: 90, steps: 32, type: "triangle",
   bass: [48, 0, 0, 0, 0, 0, 0, 0, 55, 0, 0, 0, 0, 0, 0, 0, 53, 0, 0, 0, 0, 0, 0, 0, 55, 0, 0, 0, 0, 0, 52, 0],
   lead: [76, 0, 79, 0, 84, 0, 0, 0, 83, 0, 79, 0, 0, 0, 0, 0, 81, 0, 77, 0, 81, 0, 84, 0, 83, 0, 0, 0, 79, 0, 0, 0],
@@ -562,13 +563,21 @@ const SONG2 = { bpm: 115, steps: 32, type: "square",
   drum: [1, 0, 2, 0, 1, 0, 2, 0, 1, 0, 2, 0, 1, 0, 2, 2, 1, 0, 2, 0, 1, 0, 2, 0, 1, 0, 2, 0, 1, 2, 2, 2] };
 const SONG_BOSS = { bpm: 122, steps: 32, type: "sawtooth",
   bass: SONG2.bass.map((v) => v && v - 7), lead: SONG2.lead.map((v) => v && v - 7), drum: SONG2.drum.map((v, i) => v || (i % 4 === 3 ? 1 : 0)) };
+const SONG_BOSS_FAST = Object.assign({}, SONG_BOSS, { bpm: 146 });
+const SONG1B = { bpm: 96, steps: 32, type: "sine", bass: SONG1.bass.map((v) => v && v + 5), lead: SONG1.lead.map((v) => v && v + 5), drum: SONG1.drum.map((v, i) => v || (i % 8 === 4 ? 2 : 0)) };
+const SONG2B = Object.assign({}, SONG2, { bpm: 120, bass: SONG2.bass.map((v) => v && v - 2), lead: SONG2.lead.map((v) => v && v - 2) });
+const WORLD_SONGS = [SONG1, SONG1B, SONG2, SONG2B];
 
 // 효과음 7가지 (무르기·다시·실패·심술쟁이는 같은 소리를 다시 써요)
 const FANFARE = [523, 659, 784, 1047];
 const S = {
   slide: () => { noise(0.22, 0.045, 0, 2600); tone(260, 0.16, "sine", 0.035, 520); },
   bump: () => { tone(160, 0.1, "square", 0.06, 95); noise(0.05, 0.05, 0, 500); },
-  fish: (k) => { const f = 587 * Math.pow(2, (k * 2) / 12); tone(f, 0.08, "square", 0.04); tone(f * 1.5, 0.14, "triangle", 0.045, 0, 0.06); },
+  fish: (k, last) => { // 한 칸씩 올라가는 화음 (도·미·솔), 마지막 상자는 길게 울리는 큰 화음
+    const f = 523 * Math.pow(2, (k * 2) / 12);
+    tone(f, 0.1, "square", 0.035); tone(f * 1.26, 0.12, "triangle", 0.04, 0, 0.05); tone(f * 1.5, 0.16, "triangle", 0.04, 0, 0.1);
+    if (last) { tone(f * 2, 0.5, "triangle", 0.05, 0, 0.16); tone(f * 2.52, 0.5, "sine", 0.035, 0, 0.18); tone(f * 3, 0.55, "sine", 0.035, 0, 0.2); }
+  },
   snow: () => { noise(0.16, 0.09, 0, 220); tone(190, 0.12, "sine", 0.06, 110); },
   arrow: () => tone(400, 0.16, "triangle", 0.07, 1000),
   crack: () => { noise(0.2, 0.08, 0, 3200); tone(1500, 0.1, "square", 0.025, 600); tone(900, 0.12, "square", 0.02, 300, 0.07); },
@@ -651,26 +660,26 @@ const DX = [0, 1, 0, -1], DY = [-1, 0, 1, 0]; // 0 위, 1 오른쪽, 2 아래, 3
 const RING = [[-1, -1], [0, -1], [1, -1], [1, 0], [1, 1], [0, 1], [-1, 1], [-1, 0]]; // 심술쟁이 순찰 길 (시계 방향)
 // need: 풀이에 꼭 써야 하는 장치 (1 눈 칸, 2 화살표, 4 깨지는 얼음). par: 최소 수 범위
 const SPECS = [
-  { n: 4, rock: 2, fish: 1, par: [1, 2] },
-  { n: 4, rock: 3, fish: 1, par: [2, 2] },
-  { n: 4, rock: 3, fish: 2, par: [2, 3] },
-  { n: 5, rock: 4, fish: 2, par: [3, 4] },
-  { n: 5, rock: 5, fish: 3, par: [4, 5] },
-  { n: 5, rock: 3, snow: 2, fish: 2, par: [3, 5], need: 1 },
-  { n: 5, rock: 4, snow: 3, fish: 2, par: [4, 6], need: 1 },
-  { n: 6, rock: 5, snow: 3, fish: 3, par: [4, 6], need: 1 },
-  { n: 6, rock: 5, snow: 4, fish: 3, par: [5, 7], need: 1 },
-  { n: 6, rock: 6, snow: 4, fish: 3, par: [6, 8], need: 1 },
-  { n: 6, rock: 4, snow: 1, arrow: 2, fish: 2, par: [3, 5], need: 2 },
-  { n: 6, rock: 5, snow: 1, arrow: 3, fish: 3, par: [4, 6], need: 2 },
-  { n: 6, rock: 5, snow: 2, arrow: 3, fish: 3, par: [5, 7], need: 2 },
-  { n: 6, rock: 6, snow: 2, arrow: 4, fish: 3, par: [5, 8], need: 2 },
-  { n: 6, rock: 6, snow: 2, arrow: 4, fish: 4, par: [6, 8], need: 2 },
-  { n: 6, rock: 4, crack: 3, fish: 2, par: [3, 5], need: 4 },
-  { n: 6, rock: 5, crack: 4, snow: 1, arrow: 1, fish: 3, par: [4, 6], need: 4 },
-  { n: 7, rock: 7, crack: 4, snow: 2, arrow: 2, fish: 3, par: [5, 7], need: 4 },
-  { n: 7, rock: 8, crack: 5, snow: 2, arrow: 2, fish: 3, par: [6, 8], need: 4 },
-  { n: 7, rock: 6, crack: 3, snow: 1, arrow: 1, fish: 2, par: [6, 9], boss: true },
+  { n: 4, rock: 2, fish: 1, par: [1, 2] }, // 1-1·1-2는 연습 판
+  { n: 4, rock: 3, fish: 1, par: [2, 3] },
+  { n: 5, rock: 4, fish: 2, par: [3, 5] },
+  { n: 5, rock: 5, fish: 3, par: [5, 6] },
+  { n: 6, rock: 6, fish: 3, par: [6, 7] },
+  { n: 5, rock: 3, snow: 2, fish: 2, par: [4, 6], need: 1 },
+  { n: 6, rock: 5, snow: 3, fish: 3, par: [6, 7], need: 1 },
+  { n: 6, rock: 5, snow: 3, fish: 3, par: [7, 8], need: 1 },
+  { n: 6, rock: 6, snow: 4, fish: 3, par: [8, 9], need: 1 },
+  { n: 6, rock: 6, snow: 4, fish: 4, par: [9, 10], need: 1 },
+  { n: 6, rock: 4, snow: 1, arrow: 2, fish: 2, par: [5, 6], need: 2 },
+  { n: 6, rock: 5, snow: 1, arrow: 3, fish: 3, par: [6, 7], need: 2 },
+  { n: 6, rock: 5, snow: 2, arrow: 3, fish: 3, par: [7, 8], need: 2 },
+  { n: 6, rock: 6, snow: 2, arrow: 4, fish: 3, par: [8, 9], need: 2 },
+  { n: 6, rock: 6, snow: 2, arrow: 4, fish: 4, par: [9, 10], need: 2 },
+  { n: 6, rock: 4, crack: 3, fish: 2, par: [5, 6], need: 4 },
+  { n: 6, rock: 5, crack: 4, snow: 1, arrow: 1, fish: 3, par: [6, 7], need: 4 },
+  { n: 7, rock: 7, crack: 4, snow: 2, arrow: 2, fish: 3, par: [7, 8], need: 4 },
+  { n: 7, rock: 8, crack: 5, snow: 2, arrow: 2, fish: 3, par: [8, 9], need: 4 },
+  { n: 7, rock: 6, crack: 2, snow: 1, arrow: 1, fish: 3, par: [10, 12], boss: true }, // + 지키는 상자 1개
 ];
 function rng32(a) {
   return function () {
@@ -738,8 +747,9 @@ function solveBoard(B, maxD, p0 = B.start, fm0 = 0, cm0 = 0, sp0 = B.ring ? B.se
       let np = e, nfm = S_fm, ncm = S_cm, nsp = 0;
       if (S_bounce) { np = pos; nfm = fm; ncm = cm; } // 닿으면 이번 수는 취소 (심술쟁이 박자만 흘러요)
       if (B.ring) {
-        let nsi = si; const npar = par ^ 1;
-        if (npar === 0) { const nx = (si + 1) & 7; if (B.ring[nx] !== np) nsi = nx; } // 두 수마다 한 칸, 노라라 자리로는 안 들어와요
+        // 평소엔 두 수마다 한 칸, 지키던 상자(0번)를 뺏기면 화나서 매 수마다 한 칸. 노라라 자리로는 안 들어와요
+        let nsi = si; const npar = nfm & 1 ? 0 : par ^ 1;
+        if (npar === 0) { const nx = (si + 1) & 7; if (B.ring[nx] !== np) nsi = nx; }
         nsp = nsi * 2 + npar;
       }
       const ns = ((nsp * CM + ncm) * FM + nfm) * N + np;
@@ -819,7 +829,8 @@ function genBoard(sp, seed) {
 /* ===== 판 진행 ===== */
 const cellX = (p) => L.bx + ((p % board.n) + 0.5) * L.cs;
 const cellY = (p) => L.by + (Math.floor(p / board.n) + 0.5) * L.cs;
-const songFor = () => (gi === LAST ? SONG_BOSS : world < 2 ? SONG1 : SONG2);
+const songFor = () => (gi === LAST ? (board && fm & 1 ? SONG_BOSS_FAST : SONG_BOSS) : WORLD_SONGS[world]);
+function syncMusic() { const s = songFor(); if (music.on && music.song !== s) music.start(s); }
 
 function startGame() {
   if (state === "over") GameSDK.newRound();
@@ -903,9 +914,21 @@ function applyStep(k) {
     S.crack(); burst(cellX(c), cellY(c), PAL.sky, 10, 160); burst(cellX(c), cellY(c), "#ffffff", 6, 120); shake(2, 0.06);
   }
   if (PFISH[k] >= 0) {
-    fm |= 1 << PFISH[k]; S.fish(fishGot); fishGot++;
+    fm |= 1 << PFISH[k];
+    const last = fm === fullMask();
+    S.fish(fishGot, last); fishGot++;
     burst(x, y, PAL.orange, 12, 200); burst(x, y, PAL.snow, 6, 140);
     popup(x, y - L.cs * 0.45, `생선 ${fishGot}/${board.fish.length}`, PAL.snow); player.sq.kick(0.25);
+    if (last) { // 마지막 상자: 화음 + 집이 반짝여요
+      const hx = cellX(board.home), hy = cellY(board.home);
+      burst(hx, hy, GOLD, 16, 240); burst(hx, hy, PAL.snow, 10, 180); flash(GOLD, 0.12);
+      popup(hx, hy - L.cs * 0.8, "다 모았어요! 집으로 가요", GOLD);
+    }
+    if (board.ring && PFISH[k] === 0) { // 보스 2단계: 지키던 상자를 뺏기면 화가 나요
+      banner("심술쟁이가 화났어요!", "이제 매 수마다 한 칸씩 움직여요", 2.2);
+      flash(RED, 0.25); shake(7, 0.3); hitStop(0.08); zoomPunch(1.06, 0.3); sealFx.angry = 1.5; sealFx.sq.kick(0.5); S.bump();
+      syncMusic();
+    }
   }
   if (board.cells[q] === ARROW) { S.arrow(); arrowFx[q] = 1; burst(x, y, PAL.sky, 8, 150); player.sq.kick(0.3); }
 }
@@ -936,8 +959,8 @@ function checkStuck() {
   stuck = board.depth[board.home] < 0;
   if (stuck && !was) banner("앗, 이제는 못 풀어요", W >= 700 ? "무르기(Z)나 다시(R)를 눌러요" : "무르기나 다시 버튼을 눌러요", 2.2);
 }
-function sealTurn() { // 두 수마다 한 칸 (노라라가 길을 막고 있으면 기다려요)
-  sealPar ^= 1;
+function sealTurn() { // 두 수마다 한 칸, 화나면 매 수마다 한 칸 (노라라가 길을 막고 있으면 기다려요)
+  sealPar = fm & 1 ? 0 : sealPar ^ 1;
   if (sealPar !== 0) return;
   const nx = (sealIdx + 1) & 7;
   if (board.ring[nx] !== pos) { sealFx.from = board.ring[sealIdx]; sealIdx = nx; sealFx.t = 0; sealFx.sq.kick(0.3); S.snow(); }
@@ -958,13 +981,13 @@ function undoMove() {
   queued = -1; sealFx.t = 1;
   S.slide(); burst(cellX(pos), cellY(pos), PAL.sky, 10, 120); player.sq.kick(0.3);
   popup(cellX(pos), cellY(pos) - L.cs * 0.6, "한 수 되돌렸어요", PAL.snow);
-  checkStuck();
+  checkStuck(); syncMusic();
 }
 function restartBoard() {
   if (phase !== "move") return;
   anim.on = false; queued = -1;
   pos = board.start; fm = 0; cm = 0; sealIdx = board.sealStart; sealPar = 0; fishGot = 0; moves = 0; history.length = 0;
-  sealFx.t = 1; stuck = false;
+  sealFx.t = 1; stuck = false; syncMusic();
   S.slide(); burst(cellX(pos), cellY(pos), PAL.snow, 14, 160); player.sq.kick(0.35);
   popup(cellX(pos), cellY(pos) - L.cs * 0.6, "처음부터 다시!", PAL.snow);
 }
@@ -1275,25 +1298,33 @@ function drawHome(p) {
   ctx.lineTo(fx, top + cs * 0.19); ctx.closePath(); ctx.fill(); ctx.lineWidth = Math.max(1, lw * 0.6); ctx.stroke();
 }
 function drawPatrol() { // 심술쟁이 순찰 길 (점선) + 다음에 갈 칸
-  const ring = board.ring, cs = L.cs;
-  ctx.setLineDash(DOTS); ctx.lineDashOffset = -T * 16; ctx.strokeStyle = PAL.orange; ctx.globalAlpha = 0.9; ctx.lineWidth = Math.max(3, cs * 0.08); ctx.lineCap = "round";
+  const ring = board.ring, cs = L.cs, mad = fm & 1; // 화나면 빨간 점선이 빨리 흘러요
+  ctx.setLineDash(DOTS); ctx.lineDashOffset = -T * (mad ? 44 : 16); ctx.strokeStyle = mad ? RED : PAL.orange; ctx.globalAlpha = 0.9; ctx.lineWidth = Math.max(3, cs * 0.08); ctx.lineCap = "round";
   ctx.beginPath();
   for (let i = 0; i <= 8; i++) { const c = ring[i & 7]; if (i) ctx.lineTo(cellX(c), cellY(c)); else ctx.moveTo(cellX(c), cellY(c)); }
   ctx.stroke(); ctx.setLineDash(NODASH); ctx.lineDashOffset = 0;
   const nx = ring[(sealIdx + 1) & 7];
-  ctx.globalAlpha = sealPar ? 0.55 + 0.4 * Math.sin(T * 8) : 0.35; ctx.strokeStyle = RED; ctx.lineWidth = 2.5;
+  ctx.globalAlpha = sealPar || mad ? 0.55 + 0.4 * Math.sin(T * 8) : 0.35; ctx.strokeStyle = RED; ctx.lineWidth = 2.5;
   rrectPath(cellX(nx) - cs * 0.42, cellY(nx) - cs * 0.42, cs * 0.84, cs * 0.84, cs * 0.16); ctx.stroke(); ctx.globalAlpha = 1;
 }
 function drawSeal() { // 거대 바다표범 심술쟁이
   const cs = L.cs, a = board.ring[sealIdx], f = sealFx.t < 1 ? sealFx.from : a, e = ease.outCubic(sealFx.t);
   const x = lerp(cellX(f), cellX(a), e), y = lerp(cellY(f), cellY(a), e) - Math.sin(e * Math.PI) * cs * 0.15, s = cs * 0.56;
-  const angry = sealFx.angry > 0, jit = angry ? Math.sin(T * 50) * cs * 0.025 : 0, lw = Math.max(2, cs * 0.05);
+  const mad = fm & 1, angry = sealFx.angry > 0, jit = angry ? Math.sin(T * 50) * cs * 0.025 : 0, lw = Math.max(2, cs * 0.05);
   groundShadow(x, y + s * 0.78, s * 2.1);
+  if (mad) { // 화난 2단계: 머리에서 김이 폴폴
+    ctx.fillStyle = "#ffffff";
+    for (let k = 0; k < 3; k++) {
+      const u = (T * 0.9 + k / 3) % 1;
+      ctx.globalAlpha = 0.7 * (1 - u); ctx.beginPath(); ctx.arc(x - s * 0.25 + (k - 1) * s * 0.35, y - s * 0.9 - u * s * 0.9, s * (0.1 + u * 0.14), 0, TAU); ctx.fill();
+    }
+    ctx.globalAlpha = 1;
+  }
   beginSquash(x, y + s * 0.78, sealFx.sq);
   ctx.translate(x + jit, y);
   blob(s * 0.95, s * 0.42, s * 0.32, s * 0.14, BROWN, { rot: 0.5, line: PAL.line, outline: lw, highlight: false });
   blob(s * 0.98, s * 0.64, s * 0.3, s * 0.13, BROWN, { rot: -0.3, line: PAL.line, outline: lw, highlight: false });
-  blob(0, 0, s * 1.05, s * 0.82, angry ? mix(BROWN, RED, 0.3) : BROWN, { line: PAL.line, outline: lw });
+  blob(0, 0, s * 1.05, s * 0.82, angry || mad ? mix(BROWN, RED, mad ? 0.4 : 0.3) : BROWN, { line: PAL.line, outline: lw });
   ctx.fillStyle = shade(BROWN, 0.35); ctx.beginPath(); ctx.ellipse(-s * 0.12, s * 0.34, s * 0.56, s * 0.34, 0, 0, TAU); ctx.fill();
   blob(-s * 0.7, s * 0.6, s * 0.28, s * 0.12, BROWN, { rot: 0.5, line: PAL.line, outline: lw, highlight: false });
   const ex = -s * 0.25, ey = -s * 0.2, look = clamp((pp.x - x) / (cs * 2), -1, 1), lookY = clamp((pp.y - y) / (cs * 2), -1, 1);
@@ -1305,7 +1336,7 @@ function drawSeal() { // 거대 바다표범 심술쟁이
   for (let k = -1; k <= 1; k += 2) { ctx.moveTo(ex + k * s * 0.12, ey + s * 0.34); ctx.lineTo(ex + k * s * 0.5, ey + s * 0.26); ctx.moveTo(ex + k * s * 0.12, ey + s * 0.38); ctx.lineTo(ex + k * s * 0.5, ey + s * 0.42); }
   ctx.stroke();
   ctx.restore();
-  const bx = x - cs * 0.12, by = y - s * 1.35, left = sealPar ? 1 : 2; // 몇 수 뒤에 움직이는지 말풍선
+  const bx = x - cs * 0.12, by = y - s * 1.35, left = sealPar || mad ? 1 : 2; // 몇 수 뒤에 움직이는지 말풍선
   rrect(bx - 15, by - 13, 30, 26, 9, PAL.snow, { outline: 2, line: PAL.line });
   text(`${left}`, bx, by + 1, 14, "center", "bold", left === 1 ? RED : PAL.line);
   if (angry) textOutline("!", x + s * 0.8, y - s * 1.1, 22, RED, "#ffffff");
@@ -1398,7 +1429,7 @@ function drawHUD() {
     textOutline(fever ? "순풍 2배" : "시간 보너스", x, y, 14, fever ? GOLD : PAL.snow, PAL.line, "left"); y += 12;
     bar(x, y, w, 8, ratio, barC); y += 22;
     textOutline(`+${tb}`, x, y, 14, "#ffffff", PAL.line, "left"); y += 21;
-    if (board.ring) textOutline(`순찰 ${sealPar ? 1 : 2}수 뒤`, x, y, 14, PAL.orange, PAL.line, "left");
+    if (board.ring) textOutline(`순찰 ${sealPar || fm & 1 ? 1 : 2}수 뒤`, x, y, 14, fm & 1 ? RED : PAL.orange, PAL.line, "left");
   } else { // 판 바로 위 두 줄
     const y1 = L.by - 38, y2 = L.by - 18;
     textOutline(`수 ${moves} / 목표 ${board.par}`, L.bx, y1, fs, movC, PAL.line, "left");
