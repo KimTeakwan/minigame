@@ -517,9 +517,14 @@ const music = {
     const sp = 60 / this.song.bpm / 4; // 한 칸 = 16분음표
     while (this.next < audio.currentTime + 0.12) {
       const i = this.step % this.song.steps, when = this.next - audio.currentTime, s = this.song;
-      if (s.bass && s.bass[i]) tone(midi(s.bass[i]), sp * 1.8, "triangle", 0.05, 0, when);
-      if (s.lead && s.lead[i]) tone(midi(s.lead[i]), sp * 0.9, s.type || "square", 0.022, 0, when);
-      if (s.drum && s.drum[i]) noise(0.05, 0.045, when, s.drum[i] > 1 ? 4000 : 1200);
+      // 곡마다 악기(파형)·음 길이·크기를 바꿀 수 있어요: btype·blen·bv(베이스), type·ldur·lv·harm(멜로디), kick(큰북)
+      if (s.bass && s.bass[i]) tone(midi(s.bass[i]), sp * (s.blen || 1.8), s.btype || "triangle", s.bv || 0.05, 0, when);
+      if (s.lead && s.lead[i]) {
+        tone(midi(s.lead[i]), sp * (s.ldur || 0.9), s.type || "square", s.lv || 0.022, 0, when);
+        if (s.harm) tone(midi(s.lead[i] + s.harm), sp * (s.ldur || 0.9), s.htype || "triangle", (s.lv || 0.022) * 0.55, 0, when);
+      }
+      if (s.drum && s.drum[i]) noise(s.drum[i] > 1 ? 0.03 : 0.08, s.drum[i] > 1 ? 0.03 : 0.06, when, s.drum[i] > 1 ? 5000 : 1200);
+      if (s.kick && s.kick[i]) tone(150, 0.12, "sine", 0.12, 45, when);
       this.step++; this.next += sp;
     }
   },
@@ -537,39 +542,51 @@ const SKIN = mix(PAL.sun, PAL.cream, 0.62), WOOD = shade(PAL.sun, -0.55), PLUM =
 const KID_COLS = [PAL.red, PAL.mint, PAL.sun, PLUM];
 const BOT_NAMES = ["콩이", "두리", "보리", "솔이", "모모", "단비", "누리", "하랑", "초롱", "다온", "봄이", "새솔"];
 const EMO = { hi: "안녕!", gg: "잘했어요", again: "한 판 더!", wow: "우와!", oops: "앗!", thanks: "고마워요" };
-const SONG_A = { bpm: 120, steps: 16, type: "triangle", // 곡 1: 교실 피아노
-  bass: [48, 0, 55, 0, 52, 0, 55, 0, 53, 0, 57, 0, 55, 0, 52, 0],
-  lead: [72, 76, 79, 76, 77, 0, 74, 0, 76, 79, 84, 79, 77, 74, 72, 0],
-  drum: [1, 0, 2, 0, 1, 0, 2, 0, 1, 0, 2, 0, 1, 0, 2, 2] };
-const SONG_B = { bpm: 140, steps: 16, type: "square", // 곡 2: 운동장·놀이공원 행진곡
-  bass: [43, 0, 50, 0, 43, 0, 50, 0, 48, 0, 55, 0, 47, 0, 50, 0],
-  lead: [67, 0, 67, 71, 74, 0, 71, 0, 72, 0, 76, 72, 74, 0, 0, 0],
-  drum: [2, 0, 1, 0, 2, 0, 1, 1, 2, 0, 1, 0, 2, 1, 1, 0] };
-const SONG_C = { bpm: 160, steps: 16, type: "sawtooth", // 곡 3: 결승전 (단계마다 음이 올라가요)
-  bass: [45, 45, 0, 45, 48, 0, 45, 0, 44, 44, 0, 44, 47, 0, 44, 0],
-  lead: [69, 0, 72, 0, 76, 0, 75, 0, 72, 0, 71, 0, 68, 0, 71, 0],
-  drum: [1, 0, 2, 1, 1, 0, 2, 0, 1, 0, 2, 1, 1, 2, 2, 2] };
-const upSong = (s, k) => ({ ...s, bass: s.bass.map((n) => n && n + k), lead: s.lead.map((n) => n && n + k) });
-const BOSS_SONGS = [SONG_C, upSong(SONG_C, 2), upSong(SONG_C, 4)];
-// 효과음 8가지: 앉기 쿵, 호루라기, 음악 멈춤, 아이템 줍기, 하트 깨짐, 승리 팡파르, 발걸음, 껌 뽁
+const rep = (a, n) => { const o = []; for (let i = 0; i < n; i++) o.push(...a); return o; };
+const beats = (roots, f) => { const o = []; for (const r of roots) o.push(...f(r)); return o; };
+// 곡 1: 교실 — 통통 튀는 피아노(삼각파, 길게 울림) + 한 박씩 걷는 베이스 + 작은 찰찰이
+const SONG_A = { bpm: 120, steps: 32, type: "triangle", lv: 0.034, ldur: 1.7, btype: "sine", bv: 0.07, blen: 3.6,
+  lead: [72, 0, 76, 0, 79, 0, 76, 0, 77, 0, 81, 0, 79, 0, 0, 0, 76, 0, 79, 0, 84, 0, 79, 0, 77, 0, 74, 0, 72, 0, 0, 0],
+  bass: beats([48, 52, 53, 55, 48, 52, 55, 48], (r) => [r, 0, 0, 0]),
+  drum: rep([0, 0, 2, 0], 8) };
+// 곡 2: 운동장 — 나팔 같은 행진곡(사각파) + 쿵짝 베이스 + 큰북·작은북
+const SONG_B = { bpm: 140, steps: 32, type: "square", lv: 0.024, btype: "triangle", bv: 0.065, blen: 1.1,
+  lead: [67, 0, 67, 71, 74, 0, 71, 0, 79, 0, 78, 0, 76, 0, 74, 0, 72, 0, 72, 76, 74, 0, 71, 0, 69, 0, 71, 0, 67, 0, 0, 0],
+  bass: beats([43, 43, 48, 43, 48, 43, 38, 43], (r) => [r, 0, r + 7, 0]),
+  kick: rep([1, 0, 0, 0], 8), drum: rep([0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 1, 0, 1, 0], 2) };
+// 같은 행진곡을 놀이공원에서는 회전목마 오르간(사인파 + 한 옥타브 위 겹소리)과 콩콩 뛰는 옥타브 베이스로
+const SONG_B2 = { ...SONG_B, bpm: 150, type: "sine", lv: 0.04, ldur: 1.4, harm: 12, htype: "triangle", btype: "triangle", blen: 1.6, kick: null,
+  lead: SONG_B.lead.map((n) => n && n + 5), bass: beats([48, 48, 53, 48, 53, 48, 43, 48], (r) => [r, 0, r + 12, 0]), drum: rep([2, 0, 2, 2], 8) };
+// 곡 3: 결승전 — 단조, 톱니파 멜로디 + 두근두근 8분 베이스. 단계마다 음이 오르고 북이 늘어요
+const SONG_C = { bpm: 160, steps: 32, type: "sawtooth", lv: 0.02, btype: "sawtooth", bv: 0.032, blen: 0.9,
+  lead: [69, 0, 72, 0, 76, 0, 75, 0, 76, 0, 72, 0, 69, 0, 68, 0, 69, 0, 72, 0, 77, 0, 76, 0, 74, 0, 72, 0, 71, 0, 68, 0],
+  bass: beats([45, 45, 44, 44, 41, 41, 40, 40], (r) => [r, 0, r, 0]), kick: rep([1, 0, 0, 0], 8) };
+const upSong = (k, extra) => ({ ...SONG_C, ...extra, lead: SONG_C.lead.map((n) => n && n + k), bass: SONG_C.bass.map((n) => n && n + k) });
+const BOSS_SONGS = [SONG_C, upSong(2, { drum: rep([0, 0, 0, 0, 1, 0, 0, 0], 4) }),
+  upSong(5, { bpm: 172, type: "square", harm: 7, kick: rep([1, 0, 1, 0], 8), drum: rep([2, 2, 2, 2, 1, 2, 2, 2], 4) })];
+// 효과음 8가지: 앉기 쿵, 호루라기, 음악 멈춤, 아이템 줍기, 하트 깨짐(탈락이면 더 길고 낮게), 승리 팡파르, 발걸음, 껌 뽁
 const SFX = {
-  sit: () => { tone(120, 0.2, "sine", 0.16, 50); noise(0.09, 0.08, 0, 250); },
+  sit: () => { tone(150, 0.16, "sine", 0.18, 50); noise(0.07, 0.08, 0, 300); tone(1319, 0.1, "triangle", 0.05, 0, 0.06); tone(1760, 0.18, "triangle", 0.05, 0, 0.13); }, // 쿵 + 딩동
   whistle: () => { for (let i = 0; i < 7; i++) tone(i % 2 ? 2250 : 2050, 0.06, "square", 0.03, 0, i * 0.05); },
-  stop: () => { tone(700, 0.32, "sawtooth", 0.06, 70); noise(0.18, 0.06, 0, 2500); },
+  stop: () => { noise(0.14, 0.1, 0, 1500); tone(900, 0.16, "sawtooth", 0.07, 110); tone(988, 0.08, "square", 0.06, 0, 0.2); tone(1319, 0.22, "square", 0.06, 0, 0.28); }, // 레코드 긁힘 + 띠링!
   pick: () => { tone(880, 0.06, "square", 0.04); tone(1175, 0.06, "square", 0.04, 0, 0.06); tone(1568, 0.12, "square", 0.04, 0, 0.12); },
-  heart: () => { tone(520, 0.12, "triangle", 0.08, 330); tone(320, 0.3, "sawtooth", 0.05, 110, 0.1); noise(0.12, 0.05, 0.05, 1500); },
-  fanfare: () => { const f = [523, 659, 784, 1047, 784, 1047]; for (let i = 0; i < 6; i++) tone(f[i], i > 4 ? 0.4 : 0.13, "square", 0.045, 0, i * 0.11); },
+  heart: (out) => { // 뿌우~ 내려가는 아쉬운 소리 + 깨지는 소리
+    noise(0.1, 0.08, 0, 2000);
+    const f = out ? [392, 349, 311, 196] : [392, 330];
+    for (let i = 0; i < f.length; i++) tone(f[i], i === f.length - 1 ? (out ? 0.7 : 0.32) : 0.16, "sawtooth", 0.05, f[i] * 0.93, 0.05 + i * 0.17);
+  },
+  fanfare: (short) => { const f = short ? [659, 784, 1047] : [523, 659, 784, 1047, 784, 1047], n = f.length; for (let i = 0; i < n; i++) tone(f[i], i === n - 1 ? 0.4 : 0.13, "square", 0.045, 0, i * 0.11); },
   step: () => tone(140 + Math.random() * 40, 0.05, "triangle", 0.045, 85),
   pop: () => { tone(260, 0.06, "sine", 0.12, 900); noise(0.04, 0.07, 0.04, 3000); },
 };
 const STAGES = [
   { name: "1. 교실", sub: "음악이 멈추면 의자로!", song: SONG_A, bot: 142, react: 0.5, mus: [5, 8], items: 1 },
   { name: "2. 운동장", sub: "가짜 호루라기 조심! 모래는 미끄러워요", song: SONG_B, bot: 160, react: 0.4, mus: [4, 8], items: 2, sand: true, fake: true },
-  { name: "3. 놀이공원", sub: "회전 무대! 의자가 빙글빙글 돌아요", song: SONG_B, bot: 172, react: 0.34, mus: [3.5, 8.5], items: 2, spin: true, gold: true },
+  { name: "3. 놀이공원", sub: "회전 무대! 의자가 빙글빙글 돌아요", song: SONG_B2, bot: 172, react: 0.34, mus: [3.5, 8.5], items: 2, spin: true, gold: true },
   { name: "4. 결승전", sub: "대장 선생님보다 먼저 앉아요!", bot: 178, react: 0.32, mus: [6, 9], items: 2, boss: true },
 ];
 const BOSS_SUB = ["깜빡이는 의자는 사라져요", "호루라기! 선생님 근처는 멈춰요", "멈추는 순간 의자가 섞여요"];
-const BOSS_TIP = ["♪ 깜빡이는 의자는 사라져요", "♪ 선생님 근처는 멈춰요", "♪ 멈추면 의자가 섞여요"];
+const BOSS_TIP = ["♪ 깜빡이는\n의자는 사라져요", "♪ 선생님 근처는\n멈춰요", "♪ 멈추면\n의자가 섞여요"]; // \n: 좁은 칸에서 나눌 곳
 const ITEMS = [
   { name: "운동화", col: PAL.red, desc: "2라운드 동안 빨라요" },
   { name: "방석", col: PAL.mint, desc: "앉는 범위가 넓어져요" },
@@ -617,7 +634,7 @@ function layout() {
   L.top = H < 420 ? 50 : 62;
   L.side = W > H * 1.15;
   if (L.side) {
-    const sw = Math.min(170, W * 0.22);
+    const sw = Math.max(124, Math.min(170, W * 0.22)); // 오른쪽 칸(스테이지·할 일·버튼)이 너무 좁지 않게
     L.A = Math.max(120, Math.min(H - L.top - 8, W - sw * 2));
     L.ax = (W - L.A) / 2; L.ay = L.top + (H - L.top - 8 - L.A) / 2; L.bw = Math.min(170, L.ax - 16);
   } else {
@@ -830,7 +847,7 @@ function setupStage(k) {
   dirty = true;
 }
 function ringPos(p) {
-  const a = -Math.PI / 2 + P.indexOf(p) * TAU / Math.max(1, P.length);
+  const a = Math.PI / 4 + P.indexOf(p) * TAU / Math.max(1, P.length); // 맨 위에서 시작하지 않게 (이름표가 점수판과 안 겹쳐요)
   p.x = p.dx = CX + Math.cos(a) * 225; p.y = p.dy = CY + Math.sin(a) * 225; p.vx = p.vy = 0;
 }
 function layoutChairs(n, gold) {
@@ -1249,7 +1266,7 @@ function fxPhase() {
       banner(st.name, st.sub, 2.4); SFX.whistle();
       const me = meP(); if (me && !isAuth()) ringPos(me);
       if (st.boss) { hitStop(0.15); zoomPunch(1.1, 0.45); flash(PAL.red, 0.3); shake(8, 0.3); if (t) burst(sx(t.dx), sy(t.dy) - 50 * L.s, PAL.sun, 26, 280); }
-    } else { banner(`결승전 ${bossPh() + 1}단계`, BOSS_SUB[bossPh()], 2.4); SFX.whistle(); flash("#ffffff", 0.2); zoomPunch(1.06, 0.3); }
+    } else { banner(`결승전 ${bossPh() + 1}단계`, BOSS_SUB[bossPh()], 2.4); SFX.fanfare(true); hitStop(0.1); flash(PAL.sun, 0.25); zoomPunch(1.08, 0.35); shake(5, 0.2); confetti(W / 2, H * 0.35, 28); }
   } else if (M.ph === "music") { music.start(songFor()); hintRounds++; }
   else if (M.ph === "scramble") {
     music.stop(); SFX.stop(); hitStop(0.1); zoomPunch(1.07, 0.3); flash("#ffffff", 0.12); shake(4, 0.12); stopT = 1.1;
@@ -1270,7 +1287,7 @@ function fxSit(p, x, y, me) {
   if (c && c.gold) { burst(x, y - 20 * L.s, PAL.sun, 24, 260); flash(PAL.sun, 0.2); if (me) say("황금 의자! +300", PAL.sun); }
 }
 function fxHeart(p, x, y, me) {
-  SFX.heart(); burst(x, y - 40 * L.s, PAL.red, 14, 200); p.sq.kick(-0.5);
+  SFX.heart(p.hearts <= 0); burst(x, y - 40 * L.s, PAL.red, 14, 200); p.sq.kick(-0.5);
   popup(x, y - 70 * L.s, me ? "하트 -1" : "-1", "#ffd0d8");
   if (me) { shake(9, 0.3); flash(PAL.red, 0.2); hitStop(0.08); }
 }
@@ -1278,7 +1295,7 @@ function fxBossHit() {
   const t = teacher();
   if (!t) return;
   const x = sx(t.dx), y = sy(t.dy);
-  SFX.heart(); hitStop(0.1); zoomPunch(1.06, 0.3); shake(7, 0.2);
+  SFX.pick(); hitStop(0.1); zoomPunch(1.06, 0.3); shake(7, 0.2);
   burst(x, y - 50 * L.s, PAL.sun, 20, 240); burst(x, y - 50 * L.s, PAL.red, 12, 200);
   popup(x, y - 96 * L.s, "선생님 하트 반 개 깨짐!", PAL.sun);
 }
@@ -1567,11 +1584,6 @@ function drawKid(p) {
     ctx.globalAlpha = 1; textOutline("!", x + 16 * k, hy - 16 * k, Math.max(14, 18 * k), PAL.sun, PAL.ink);
   }
   if (p.shoe > 0 && p.alive) { ctx.globalAlpha = 0.5; burstLine(x, y, k); ctx.globalAlpha = 1; }
-  if (me && p.alive) { // 나 표시
-    const ay = hy - 26 * k + Math.sin(clock * 5) * 3;
-    ctx.fillStyle = PAL.sun; ctx.beginPath(); ctx.moveTo(x - 7, ay - 6); ctx.lineTo(x + 7, ay - 6); ctx.lineTo(x, ay + 3); ctx.fill();
-    textOutline("나", x, ay - 16, 14, "#ffffff", PAL.ink);
-  }
   if (p.emoteT > 0 && p.emote) { // 이모티콘 말풍선 (정해진 글자만)
     ctx.globalAlpha = Math.min(1, p.emoteT * 2);
     ctx.font = `bold 14px ${FONT}`; const w = ctx.measureText(p.emote).width + 16;
@@ -1608,9 +1620,9 @@ function drawItem(it) {
 /* ===== 그리기: 점수판·참가자 카드·버튼 ===== */
 function statusText() {
   if (!M.active) return "";
-  if (M.ph === "intro") return M.round ? "다음 단계 준비…" : "준비…";
-  if (M.ph === "music") return M.fake > 0 ? "가짜 호루라기! 계속 돌아요" : STAGES[M.stage].boss ? BOSS_TIP[bossPh()] : "♪ 원 밖을 빙글빙글 돌아요";
-  if (M.ph === "scramble") return "빈 의자로 달려요!";
+  if (M.ph === "intro") return M.round ? "다음 단계\n준비…" : "준비…";
+  if (M.ph === "music") return M.fake > 0 ? "가짜 호루라기!\n계속 돌아요" : STAGES[M.stage].boss ? BOSS_TIP[bossPh()] : "♪ 원 밖을\n빙글빙글 돌아요";
+  if (M.ph === "scramble") return "빈 의자로\n달려요!";
   return "";
 }
 function pill(s, x, y, size, bg, col) {
@@ -1618,6 +1630,15 @@ function pill(s, x, y, size, bg, col) {
   const w = ctx.measureText(s).width + 24;
   rrectPath(x - w / 2, y - size * 0.95, w, size * 1.9, size); ctx.fillStyle = bg; ctx.fill();
   text(s, x, y, size, "center", "bold", col);
+}
+function statusBox(s, x, y, maxW, bg) { // 칸이 좁으면 띄어쓰기에서 두 줄로 나눠요
+  const one = s.replace("\n", " "), cut = s.indexOf("\n");
+  ctx.font = `bold 14px ${FONT}`;
+  if (cut < 0 || ctx.measureText(one).width + 24 <= maxW) return pill(one, x, y, 14, bg, "#ffffff");
+  const a = s.slice(0, cut), b = s.slice(cut + 1);
+  const w = Math.min(maxW + 8, Math.max(ctx.measureText(a).width, ctx.measureText(b).width) + 20);
+  rrectPath(x - w / 2, y - 22, w, 44, 12); ctx.fillStyle = bg; ctx.fill();
+  text(a, x, y - 10, 14, "center", "bold", "#ffffff"); text(b, x, y + 10, 14, "center", "bold", "#ffffff");
 }
 function drawBadges() {
   const n = P.length;
@@ -1643,17 +1664,23 @@ function drawBadges() {
 }
 function drawHUD() {
   const st = STAGES[M.stage], narrow = W < 480, me = meP();
-  // 윗줄: 점수·스테이지 / 둘째 줄: 지금 할 일 (오른쪽 위 음소거 버튼과 안 겹치게)
+  const s = statusText(), fs = narrow ? 14 : 15, bg = M.ph === "scramble" ? "rgba(239,71,111,.92)" : "rgba(43,45,66,.82)";
   textOutline(`점수 ${score}`, 12, 20, narrow ? 18 : 20, "#ffffff", PAL.ink, "left");
-  const lab = `${st.name} · ${Math.max(1, M.round)}라운드`;
-  if (narrow) textOutline(lab, W - 64, 20, 14, "#ffffff", PAL.ink, "right"); else textOutline(lab, W / 2, 20, 17, "#ffffff", PAL.ink);
+  if (L.side) { // 가로 화면: 스테이지·라운드·할 일은 오른쪽 칸 (왼쪽 참가자 카드, 무대 위 '나' 표시와 안 겹쳐요)
+    const cx = (L.ax + L.A + W) / 2;
+    textOutline(st.name, cx, 78, 15, "#ffffff", PAL.ink);
+    textOutline(`${Math.max(1, M.round)}라운드`, cx, 99, 14, PAL.sun, PAL.ink);
+    if (s) statusBox(s, cx, 140, W - L.ax - L.A - 12, bg);
+  } else { // 세로 화면: 윗줄 점수·스테이지, 둘째 줄 할 일 (오른쪽 위 음소거 버튼과 안 겹치게)
+    const lab = `${st.name} · ${Math.max(1, M.round)}라운드`;
+    if (narrow) textOutline(lab, W - 64, 20, 14, "#ffffff", PAL.ink, "right"); else textOutline(lab, W / 2, 20, 17, "#ffffff", PAL.ink);
+    if (s) pill(s.replace("\n", " "), narrow ? (W - 56) / 2 : W / 2, 45, fs, bg, "#ffffff");
+  }
   drawBadges();
-  const s = statusText(), fs = narrow ? 14 : 15, cx = narrow ? (W - 56) / 2 : W / 2;
-  if (s) pill(s, cx, 45, fs, M.ph === "scramble" ? "rgba(239,71,111,.92)" : "rgba(43,45,66,.82)", "#ffffff");
   if (toastT > 0) { ctx.globalAlpha = Math.min(1, toastT * 3); pill(toastText, L.ax + L.A / 2, L.ay + L.A - 16, fs, "rgba(20,20,32,.85)", callCol); ctx.globalAlpha = 1; }
   if (stopT > 0) { // 음악 멈춤 순간 큰 글자: 의자를 가리지 않게 무대 옆(가로 화면)이나 아래(세로 화면)에
     const a = Math.min(1, stopT * 2), sc = 1 + 0.3 * ease.outBack(Math.min(1, (1.1 - stopT) * 5)) - 0.3;
-    const tx = L.side ? (L.ax + L.A + W) / 2 : (W - 84) / 2, ty = L.side ? H * 0.38 : Math.min(H - 40, L.ay + L.A + 40);
+    const tx = L.side ? (L.ax + L.A + W) / 2 : (W - 84) / 2, ty = L.side ? Math.max(H * 0.55, 196) : Math.min(H - 40, L.ay + L.A + 40);
     ctx.globalAlpha = a; textOutline("멈춤!", tx, ty, Math.round(Math.min(44, (L.side ? W - L.ax - L.A : W) * 0.22) * sc), PAL.sun, PAL.ink); ctx.globalAlpha = 1;
   }
   if (state === "play" && me && me.alive && M.stage === 0 && hintRounds <= 2 && M.ph !== "scramble" && toastT <= 0) {
@@ -1684,9 +1711,22 @@ function titleScene() {
   }
   drawWorld(TK, TC, false);
 }
+// '나' 표시: 대기실·플레이·멈춤·결승 어디서나 같은 모양(노란 이름표 + 화살표)으로, 점수판보다 위에 그려요
+let lobbyBottom = 0;
+function meTag(p) {
+  let x = sx(p.dx), y = sy(p.dy) - (p.sat >= 0 || p.pend >= 0 ? 86 : 74) * L.s * 1.2;
+  if (director.zoomT > 0) { const z = 1 + (director.zoom - 1) * ease.outCubic(director.zoomT / director.zoomMax); x = W / 2 + (x - W / 2) * z; y = H / 2 + (y - H / 2) * z; }
+  tagShape(x, y + Math.sin(clock * 5) * 2.5, true);
+}
+function tagShape(x, y, arrow) { // y는 화살표 끝
+  rrect(x - 15, y - 27, 30, 21, 8, PAL.sun, { outline: 2, line: PAL.ink });
+  if (arrow) { ctx.fillStyle = PAL.ink; ctx.beginPath(); ctx.moveTo(x - 6, y - 7); ctx.lineTo(x + 6, y - 7); ctx.lineTo(x, y); ctx.fill(); }
+  text("나", x, y - 16.5, 14, "center", "bold", PAL.ink);
+}
 function drawLobby() {
   ctx.fillStyle = "rgba(10,10,20,.4)"; ctx.fillRect(0, 0, W, H);
-  const lh = fitSize(24), w = Math.min(W - 32, 440), h = fitSize(64) + lh * 4, x = (W - w) / 2, top = (H - h) / 2;
+  const lh = fitSize(24), w = Math.min(W - 32, 440), h = fitSize(64) + lh * 4, x = (W - w) / 2, top = Math.max(8, Math.min((H - h) / 2, H * 0.4 - h / 2));
+  lobbyBottom = top + h + 8; // 아래로 의자 주위를 도는 '나'가 보여요
   panel(x, top, w, h, "#fffaf0");
   textOutline("대기실", W / 2, top + fitSize(30), fitSize(26), PAL.red, "#ffffff");
   let l1, l2, l3 = "", l4 = "";
@@ -1697,11 +1737,15 @@ function drawLobby() {
     l1 = n > 1 ? `친구가 모였어요! (${n}/4)` : "다른 플레이어를 기다리는 중 (1/4)";
     l2 = "탭하거나 스페이스: 컴퓨터 친구와 바로 시작";
     l4 = `${Math.max(0, Math.ceil(lobbyT))}초 뒤 자동으로 시작해요`;
-    for (let i = 0; i < n; i++) l3 += (i ? " · " : "") + (humans[i].id === myId ? "나" : humans[i].name);
+    for (let i = 0; i < n; i++) if (humans[i].id !== myId) l3 += (l3 ? " · " : "") + humans[i].name; // 나는 노란 '나' 표시로
   }
   const y0 = top + fitSize(64);
   text(l1, W / 2, y0, fitSize(17), "center", "bold", PAL.ink);
-  text(l3 || "빈자리는 컴퓨터 친구가 채워요", W / 2, y0 + lh, fitSize(15), "center", "normal", "#5b5b66");
+  const l3s = l3 || "빈자리는 컴퓨터 친구가 채워요", f3 = fitSize(15);
+  ctx.font = `normal ${f3}px ${FONT}`;
+  const tw = ctx.measureText(l3s).width, own = mode === "room" && !M.active, lx = W / 2 + (own ? 19 : 0);
+  if (own) tagShape(lx - tw / 2 - 23, y0 + lh + 16.5, false);
+  text(l3s, lx, y0 + lh, f3, "center", "normal", "#5b5b66");
   ctx.globalAlpha = 0.65 + 0.35 * Math.sin(performance.now() / 260);
   text(l2, W / 2, y0 + lh * 2, fitSize(15), "center", "bold", "#e07b00"); ctx.globalAlpha = 1;
   if (l4) text(l4, W / 2, y0 + lh * 3, fitSize(15), "center", "normal", "#5b5b66");
@@ -1719,13 +1763,15 @@ function draw() {
   drawFx();
   drawDirector();
   if (live) drawHUD();
+  const me = meP();
+  if (live && state === "play" && me && me.alive) meTag(me);
   drawButtons();
   if (state === "play") { drawUseBtn(); drawStick(); }
   if (state === "title") {
     drawTitle("의자 뺏기 대잔치", "방향키나 드래그로 움직여요", H * 0.36);
     pill("음악이 멈추면 빈 의자에 앉아요 · 최대 4명", W / 2, H * 0.36 + fitSize(170) / 2 + 24, fitSize(15), "rgba(43,45,66,.82)", "#ffffff");
   }
-  if (state === "lobby") drawLobby();
+  if (state === "lobby") { drawLobby(); if (!live && sy(TK[0].dy) - 100 * L.s > lobbyBottom) meTag(TK[0]); }
   if (state === "over") drawOver(score, best, overLines, overTitle);
 }
 
