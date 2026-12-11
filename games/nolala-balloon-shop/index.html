@@ -500,6 +500,7 @@ const sfx = {
   click: () => tone(660, 0.04, "square", 0.035),
 };
 function midi(n) { return 440 * Math.pow(2, (n - 69) / 12); }
+function trk(a, i) { return a ? a[i % a.length] : 0; }
 // 반복 곡: 박자마다 조금 앞서 음을 예약해요. 탭을 바꿨다 돌아오면 밀린 박자는 건너뛰어요.
 const music = {
   on: false, song: null, step: 0, next: 0,
@@ -510,10 +511,12 @@ const music = {
     if (!this.on || muted || this.next < audio.currentTime) { this.next = audio.currentTime + 0.05; if (!this.on || muted) return; }
     const sp = 60 / this.song.bpm / 4; // 한 칸 = 16분음표
     while (this.next < audio.currentTime + 0.12) {
-      const i = this.step % this.song.steps, when = this.next - audio.currentTime, s = this.song;
-      if (s.bass && s.bass[i]) tone(midi(s.bass[i]), sp * 1.8, "triangle", 0.05, 0, when);
-      if (s.lead && s.lead[i]) tone(midi(s.lead[i]), sp * 0.9, s.type || "square", 0.022, 0, when);
-      if (s.drum && s.drum[i]) noise(0.05, 0.045, when, s.drum[i] > 1 ? 4000 : 1200);
+      // 줄마다 길이가 달라도 돼요 (구간·변주를 바꿔 끼울 수 있게). harm은 화음 줄이에요.
+      const i = this.step, when = this.next - audio.currentTime, s = this.song, b = trk(s.bass, i), l = trk(s.lead, i), h = trk(s.harm, i), d = trk(s.drum, i);
+      if (b) tone(midi(b), sp * 1.8, "triangle", 0.05, 0, when);
+      if (l) tone(midi(l), sp * 0.9, s.type || "square", 0.022, 0, when);
+      if (h) tone(midi(h), sp * 1.5, "triangle", 0.017, 0, when);
+      if (d) noise(0.05, 0.045, when, d > 1 ? 4000 : 1200);
       this.step++; this.next += sp;
     }
   },
@@ -550,12 +553,24 @@ const ANIMAL = [mix(PAL.yellow, PAL.ink, 0.42), mix(PAL.cream, PAL.ink, 0.3), sh
 const BEAK = mix(PAL.yellow, PAL.pink, 0.5);
 
 // 배경 음악 3곡: 가게 낮 곡(마림바), 거대 풍선 보스 곡(따로 만든 긴장 멜로디·베이스, 점점 빨라지는 드럼), 별빛 축제 곡(벨)
+// 가게 낮 곡은 하나예요. 월요일은 A 구간만, 화요일은 A + 빗방울 변주(Am-F-C-G), 수요일은 A + 파도 변주(F-G-Am-G)를 이어 붙이고 화음 줄을 얹어요.
+const Z32 = new Array(32).fill(0);
+const SHOP_LEAD_A = [72, 0, 79, 0, 76, 0, 79, 72, 0, 74, 0, 77, 76, 0, 74, 0, 72, 0, 79, 0, 81, 0, 79, 76, 0, 77, 0, 74, 72, 0, 0, 0];
+const SHOP_BASS_A = [48, 0, 0, 55, 0, 0, 48, 0, 53, 0, 0, 57, 0, 0, 55, 0, 48, 0, 0, 55, 0, 0, 45, 0, 50, 0, 0, 55, 48, 0, 55, 0];
+const SHOP_PARTS = [
+  { lead: SHOP_LEAD_A, bass: SHOP_BASS_A, harm: null },
+  { lead: SHOP_LEAD_A.concat([76, 0, 72, 0, 69, 0, 72, 76, 0, 77, 0, 72, 69, 0, 0, 0, 76, 0, 79, 0, 72, 0, 76, 79, 0, 74, 0, 71, 67, 0, 74, 0]),
+    bass: SHOP_BASS_A.concat([45, 0, 0, 52, 0, 0, 45, 0, 41, 0, 0, 48, 0, 0, 41, 0, 48, 0, 0, 55, 0, 0, 48, 0, 43, 0, 0, 50, 43, 0, 47, 0]),
+    harm: Z32.concat([72, 0, 0, 0, 64, 0, 0, 0, 69, 0, 0, 0, 65, 0, 0, 0, 72, 0, 0, 0, 67, 0, 0, 0, 71, 0, 0, 0, 62, 0, 0, 0]) },
+  { lead: SHOP_LEAD_A.concat([77, 81, 84, 0, 81, 0, 77, 0, 79, 83, 86, 0, 83, 0, 79, 0, 76, 79, 84, 0, 81, 0, 76, 0, 74, 77, 79, 0, 83, 0, 84, 0]),
+    bass: SHOP_BASS_A.concat([41, 0, 48, 0, 53, 0, 48, 0, 43, 0, 50, 0, 55, 0, 50, 0, 45, 0, 52, 0, 57, 0, 52, 0, 43, 0, 50, 0, 55, 0, 47, 0]),
+    harm: Z32.concat([69, 0, 0, 0, 72, 0, 0, 0, 71, 0, 0, 0, 74, 0, 0, 0, 72, 0, 0, 0, 69, 0, 0, 0, 71, 0, 0, 0, 74, 0, 0, 0]) },
+];
 const SHOP_SONG = {
-  bpm: 112, steps: 32, type: "triangle",
-  lead: [72, 0, 79, 0, 76, 0, 79, 72, 0, 74, 0, 77, 76, 0, 74, 0, 72, 0, 79, 0, 81, 0, 79, 76, 0, 77, 0, 74, 72, 0, 0, 0],
-  bass: [48, 0, 0, 55, 0, 0, 48, 0, 53, 0, 0, 57, 0, 0, 55, 0, 48, 0, 0, 55, 0, 0, 45, 0, 50, 0, 0, 55, 48, 0, 55, 0],
+  bpm: 112, steps: 32, type: "triangle", lead: SHOP_LEAD_A, bass: SHOP_BASS_A, harm: null,
   drum: [1, 0, 2, 0, 0, 0, 2, 0, 1, 0, 2, 0, 0, 2, 2, 0, 1, 0, 2, 0, 0, 0, 2, 0, 1, 0, 2, 0, 1, 0, 2, 2],
 };
+function shopPart(n) { const p = SHOP_PARTS[Math.min(2, n)]; SHOP_SONG.lead = p.lead; SHOP_SONG.bass = p.bass; SHOP_SONG.harm = p.harm; }
 const BOSS_DRUMS = [
   [1, 0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0, 0, 0, 2, 0],
   [1, 0, 0, 0, 2, 0, 0, 0, 1, 0, 0, 0, 2, 0, 0, 0, 1, 0, 0, 0, 2, 0, 0, 0, 1, 0, 0, 0, 2, 0, 2, 0],
@@ -567,12 +582,25 @@ const BOSS_SONG = {
   lead: [69, 0, 0, 0, 0, 0, 72, 0, 71, 0, 0, 0, 68, 0, 0, 0, 69, 0, 0, 0, 0, 0, 76, 0, 75, 0, 74, 0, 71, 0, 0, 0],
   bass: [45, 0, 45, 0, 45, 0, 45, 0, 44, 0, 44, 0, 44, 0, 44, 0, 41, 0, 41, 0, 41, 0, 41, 0, 40, 0, 40, 0, 40, 0, 47, 0],
 };
-const NIGHT_SONG = {
-  bpm: 144, steps: 32, type: "sine",
-  lead: [86, 0, 81, 0, 83, 0, 86, 0, 88, 0, 86, 0, 83, 0, 81, 0, 79, 0, 81, 0, 83, 0, 86, 0, 88, 0, 90, 0, 86, 0, 0, 0],
-  bass: [50, 0, 0, 0, 57, 0, 0, 0, 47, 0, 0, 0, 54, 0, 0, 0, 55, 0, 0, 0, 50, 0, 0, 0, 57, 0, 0, 0, 45, 0, 57, 0],
-  drum: [1, 0, 2, 2, 1, 0, 2, 0, 1, 0, 2, 2, 1, 0, 2, 0, 1, 0, 2, 2, 1, 0, 2, 0, 1, 2, 2, 2, 1, 0, 2, 2],
+// 별빛 축제 곡도 하나예요. 평소엔 A(높은 벨) + B(낮은 벨 멜로디에 3도 화음) 구간, 퍼레이드 때는 같은 코드 위에 행진 멜로디·화음·빠른 드럼 구간으로 바꿔요.
+const NIGHT_LEAD = [86, 0, 81, 0, 83, 0, 86, 0, 88, 0, 86, 0, 83, 0, 81, 0, 79, 0, 81, 0, 83, 0, 86, 0, 88, 0, 90, 0, 86, 0, 0, 0,
+  78, 0, 0, 81, 0, 0, 76, 0, 74, 0, 0, 78, 0, 0, 73, 0, 74, 0, 0, 79, 0, 0, 78, 0, 76, 0, 73, 0, 69, 0, 0, 0];
+const NIGHT_HARM = [0, 0, 74, 0, 0, 0, 73, 0, 0, 0, 74, 0, 0, 0, 73, 0, 0, 0, 71, 0, 0, 0, 74, 0, 0, 0, 76, 0, 0, 0, 73, 0,
+  74, 0, 0, 78, 0, 0, 73, 0, 71, 0, 0, 74, 0, 0, 69, 0, 71, 0, 0, 76, 0, 0, 74, 0, 73, 0, 69, 0, 66, 0, 0, 0];
+const NIGHT_DRUM = [1, 0, 2, 2, 1, 0, 2, 0, 1, 0, 2, 2, 1, 0, 2, 0, 1, 0, 2, 2, 1, 0, 2, 0, 1, 2, 2, 2, 1, 0, 2, 2];
+const PARADE = {
+  lead: [74, 0, 78, 81, 85, 0, 81, 0, 83, 0, 86, 0, 85, 0, 81, 78, 79, 0, 83, 86, 90, 0, 86, 0, 88, 0, 85, 81, 85, 0, 88, 0],
+  harm: [66, 0, 69, 0, 69, 0, 73, 0, 71, 0, 74, 0, 69, 0, 73, 0, 71, 0, 74, 0, 74, 0, 78, 0, 73, 0, 76, 0, 76, 0, 73, 0],
+  drum: [1, 0, 2, 2, 1, 2, 2, 0, 1, 0, 2, 2, 1, 2, 2, 2, 1, 0, 2, 2, 1, 2, 2, 0, 1, 0, 2, 2, 1, 1, 2, 2],
 };
+const NIGHT_SONG = {
+  bpm: 144, steps: 32, type: "sine", lead: NIGHT_LEAD, harm: NIGHT_HARM, drum: NIGHT_DRUM,
+  bass: [50, 0, 0, 0, 57, 0, 0, 0, 47, 0, 0, 0, 54, 0, 0, 0, 55, 0, 0, 0, 50, 0, 0, 0, 57, 0, 0, 0, 45, 0, 57, 0],
+};
+function nightPart(parade) {
+  NIGHT_SONG.lead = parade ? PARADE.lead : NIGHT_LEAD; NIGHT_SONG.harm = parade ? PARADE.harm : NIGHT_HARM;
+  NIGHT_SONG.drum = parade ? PARADE.drum : NIGHT_DRUM; NIGHT_SONG.bpm = parade ? 168 : 144;
+}
 // 효과음 8가지
 const snd = {
   blow: (s) => { tone(200 + s * 650, 0.1, "sine", 0.05, 240 + s * 720); noise(0.07, 0.03, 0, 2400); },
@@ -652,6 +680,7 @@ function onPress(key) {
   if (state === "title") return startGame();
   if (state === "over") { if (overT > 0.6) startGame(); return; }
   if (phase === "shop") shopPress(key);
+  else if (key === " " || key === "pointer" || key === "btn:blow") gracePuff();
 }
 const holding = () => keys.has(" ") || pointer.down || buttonDown("blow");
 const sizeWord = (s) => (s < 0.47 ? "작게" : s < 0.69 ? "보통" : "크게");
@@ -671,8 +700,8 @@ function goDay(n) {
   wind.gust = false; wind.timer = 3; wind.amp = 0; wind.off = 0;
   bal.st = "none"; bal.t = 0; bal.s = 0.06; bal.cust = null;
   banner(`${DAYS[n].name} - ${DAYS[n].place}`, DAYS[n].sub, 2.4);
-  if (n === 3) { NIGHT_SONG.bpm = 144; music.start(NIGHT_SONG); paradeIn = 2.6; }
-  else { SHOP_SONG.bpm = 112 + n * 6; music.start(SHOP_SONG); }
+  if (n === 3) { nightPart(false); music.start(NIGHT_SONG); paradeIn = 2.6; }
+  else { shopPart(n); SHOP_SONG.bpm = 112 + n * 6; music.start(SHOP_SONG); }
   zoomPunch(1.05, 0.35); flash(n === 3 ? PAL.yellow : "#ffffff", 0.25);
 }
 
@@ -713,7 +742,7 @@ function leave(c, mood) {
 function setBands(c) {
   let pf, gd;
   if (c.boss) { pf = 0.045; gd = 0.085; }
-  else if (c.grace) { pf = 0.06; gd = 0.14; }
+  else if (c.grace) { pf = 0.075; gd = 0.17; }
   else {
     pf = DAYS[day].perf; gd = DAYS[day].good;
     if (day === 3) { pf = Math.max(0.024, pf - t4 * 0.00008); gd = Math.max(0.062, gd - t4 * 0.00015); }
@@ -760,6 +789,7 @@ function update(dt) {
   if (recT > 0) recT -= dt;
   if (heartT > 0) heartT -= dt;
   if (comboT > 0) comboT -= dt;
+  if (moreT > 0) moreT -= dt;
   if (rab.moodT > 0) { rab.moodT -= dt; if (rab.moodT <= 0) rab.mood = "idle"; }
   for (const d of drops) { d.y += d.v * dt * 1.4; if (d.y > 1) { d.y -= 1; d.x = Math.random(); } }
   if (state === "title") return updateTitle(dt);
@@ -789,12 +819,12 @@ function updateServe(dt) {
   }
 }
 function startParade() {
-  fever = 15; NIGHT_SONG.bpm = 168;
+  fever = 15; nightPart(true);
   banner("풍선 퍼레이드!", "15초 동안 완벽이면 점수 2배!", 2.4);
   flash(PAL.yellow, 0.35); zoomPunch(1.1, 0.4); hitStop(0.1); shake(6, 0.3); snd.fanfare(); confetti(5);
 }
 function endParade() {
-  fever = 0; NIGHT_SONG.bpm = 144;
+  fever = 0; nightPart(false);
   banner("깜깜 주문이 와요", "눈금이 반만 보였다 사라져요", 2.2); snd.bell();
   for (const c of queue) if (c.paradeC) c.pat = c.patMax = Math.max(c.pat, 12);
 }
@@ -872,8 +902,22 @@ function blowStep(dt) {
   }
   if (!holding()) judge(c);
 }
+// 처음 손님 4명은 톡 누를 때마다 바람이 조금씩 들어가요 (처음 해 보는 사람도 첫 성공을 맛보게)
+let moreT = 0;
+function gracePuff() {
+  const c = queue[0];
+  if (state !== "play" || phase !== "serve" || !c || !c.grace || !c.arrived || c.leave) return;
+  if (bal.st === "ready") { bal.st = "blow"; bal.t = 0; bal.holdT = 0; bal.flinch = 0; bal.sturdy = false; bal.cust = c; bal.sndT = 0.11; setBands(c); }
+  if (bal.st !== "blow") return;
+  bal.s += 0.05; bal.sq.kick(0.15); snd.blow(Math.min(1.2, bal.s)); rab.mood = "blow"; rab.moodT = 0.3; bal.pumpPh += 1.2;
+}
 function judge(c) {
   const d = bal.s - target(c), ad = Math.abs(d), top = Math.max(L.hudH + 34, sy(bal.s) - 22);
+  if (c.grace && d < -B.gd) { // 처음 손님 4명: 덜 불었으면 풍선을 그대로 두고 이어서 불어요
+    bal.st = "ready"; bal.t = 0;
+    if (moreT <= 0) { moreT = 1.2; popup(L.kx, top, "조금 더 불어요!", "#ffffff"); }
+    return;
+  }
   if (bal.s < 0.13) { bal.st = "fizzle"; bal.t = 0; popup(L.kx, top, "더 오래 눌러요!", "#ffffff"); snd.miss(); return; }
   if (c.boss) return bossResult(ad <= B.gd, ad <= B.pf, false);
   const kind = ad <= B.pf ? 2 : ad <= B.gd ? 1 : 0;
