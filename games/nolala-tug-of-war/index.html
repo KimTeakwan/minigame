@@ -511,7 +511,7 @@ const music = {
     const sp = 60 / this.song.bpm / 4; // 한 칸 = 16분음표
     while (this.next < audio.currentTime + 0.12) {
       const i = this.step % this.song.steps, when = this.next - audio.currentTime, s = this.song;
-      if (s.bass && s.bass[i]) tone(midi(s.bass[i]), sp * 1.8, "triangle", 0.05, 0, when);
+      if (s.bass && s.bass[i]) tone(midi(s.bass[i]), sp * 1.8, s.btype || "triangle", 0.05, 0, when);
       if (s.lead && s.lead[i]) tone(midi(s.lead[i]), sp * 0.9, s.type || "square", 0.022, 0, when);
       if (s.drum && s.drum[i]) noise(0.05, 0.045, when, s.drum[i] > 1 ? 4000 : 1200);
       this.step++; this.next += sp;
@@ -578,14 +578,35 @@ function swingSong(bpm, bass, lead, type) { // 한 박을 6칸(셋잇단)으로 
   }
   return s;
 }
-function transpose(s, k, bpm, type) { const f = (n) => (n ? n + k : 0); return Object.assign({}, s, { bpm, type, bass: s.bass.map(f), lead: s.lead.map(f) }); }
 const SWING = swingSong(132, [45, 48, 50, 51, 52, 50, 48, 47], [69, 72, 74, 0, 75, 76, 72, 0, 79, 76, 74, 72, 69, 0, 0, 64], "triangle");
-const DUSK = transpose(SWING, 5, 144, "sine");
-const BOSS_SONG = { bpm: 140, steps: 32, type: "sawtooth",
-  bass: [38,0,38,0,0,0,38,0,41,0,41,0,0,0,40,0,38,0,38,0,0,0,38,0,36,0,36,0,37,0,37,0],
-  lead: [74,77,81,77,74,77,81,84,82,81,77,81,79,77,76,74,74,77,81,77,86,84,82,81,79,82,81,79,77,76,74,73],
-  drum: [1,0,2,1,2,0,1,2,1,0,2,1,2,0,1,2,1,0,2,1,2,0,1,2,1,2,1,2,1,2,1,2] };
-const NIGHT = transpose(MARCH, 2, 132, "square");
+function duskSong() { // 노을 구간(스윙 곡의 변주): 셋잇단 분산화음 멜로디, 2박 베이스 + 넘어가는 음, 다른 화음(Dm-Bb-F-C)
+  const s = { bpm: 126, steps: 48, type: "sine", bass: [], lead: [], drum: [] };
+  const B = [50, 46, 41, 48], P = [57, 53, 48, 55], ARP = [[74, 77, 81], [70, 74, 77], [72, 77, 81], [79, 76, 72]], HOLD = [79, 76, 84, 74];
+  for (let i = 0; i < 48; i++) {
+    const b = Math.floor(i / 6), r = i % 6, c = b >> 1, odd = b & 1;
+    s.bass.push(!odd && r === 0 ? B[c] : odd && r === 4 ? P[c] : 0);
+    s.lead.push(!odd ? (r % 2 ? 0 : ARP[c][r / 2]) : r === 0 ? HOLD[c] : 0);
+    s.drum.push(r === 0 ? (odd ? 2 : 1) : odd && r === 3 ? 2 : 0);
+  }
+  return s;
+}
+function nightSong() { // 밤 구간(행진곡의 변주): 3+3+2 엇박 응원 리듬, 옥타브로 튀는 8분음 베이스, 단조 화음(Am-F-C-G)
+  const s = { bpm: 132, steps: 32, type: "square", bass: [], lead: [], drum: [] };
+  const R = [45, 41, 48, 43], M = [[76, 76, 72], [77, 77, 72], [79, 79, 76], [79, 81, 83]];
+  for (let i = 0; i < 32; i++) {
+    const c = i >> 3, r = i % 8;
+    s.bass.push(r % 2 ? 0 : R[c] + (r % 4 ? 12 : 0));
+    s.lead.push(r === 0 ? M[c][0] : r === 3 ? M[c][1] : r === 6 ? M[c][2] : 0);
+    s.drum.push(r === 0 || r === 3 || r === 6 ? 1 : r === 2 || r === 4 || r === 7 ? 2 : 0);
+  }
+  return s;
+}
+const DUSK = duskSong();
+const BOSS_SONG = { bpm: 140, steps: 64, type: "sawtooth", btype: "sawtooth", // 보스: 낮고 거친 베이스 + 빠른 멜로디, 뒤 절은 베이스가 반음씩 올라가요
+  bass: [38,0,38,0,0,0,38,0,41,0,41,0,0,0,40,0,38,0,38,0,0,0,38,0,36,0,36,0,37,0,37,0, 38,0,38,0,39,0,39,0,40,0,40,0,41,0,41,0,42,0,42,0,43,0,43,0,44,0,44,0,45,0,37,0],
+  lead: [74,77,81,77,74,77,81,84,82,81,77,81,79,77,76,74,74,77,81,77,86,84,82,81,79,82,81,79,77,76,74,73, 86,0,0,86,0,0,84,0,0,0,82,0,81,0,0,0,86,0,0,86,0,0,89,0,0,0,88,0,86,0,85,0],
+  drum: [1,0,2,1,2,0,1,2,1,0,2,1,2,0,1,2,1,0,2,1,2,0,1,2,1,2,1,2,1,2,1,2, 1,0,2,0,1,2,2,0,1,0,2,0,1,2,2,2,1,0,2,0,1,2,2,0,1,2,1,2,1,2,2,2] };
+const NIGHT = nightSong();
 const SONGS = [MARCH, SWING, DUSK, BOSS_SONG, NIGHT];
 
 // 효과음 8가지
@@ -594,13 +615,18 @@ const SFX = {
   perfect: () => { noise(0.06, 0.2, 0, 3000); tone(300, 0.12, "triangle", 0.1, 220); tone(1046, 0.09, "square", 0.04, 0, 0.02); }, // 영차(완벽) "짝!"
   slip: () => { tone(620, 0.45, "sine", 0.08, 150); noise(0.35, 0.05, 0.05, 300); }, // 미끄럼·끌려감
   warn: () => { for (let i = 0; i < 3; i++) tone(i % 2 ? 660 : 880, 0.1, "square", 0.05, 0, i * 0.13); }, // 와락 경고
-  win: () => { const n = [523, 659, 784, 1047, 1319]; for (let i = 0; i < 5; i++) tone(n[i], 0.2, "triangle", 0.08, 0, i * 0.09); }, // 라운드 승리
+  win: (big) => { // 라운드 승리 (big: 스테이지 클리어·보스 격파 팡파르)
+    if (!big) { const n = [523, 659, 784, 1047, 1319]; for (let i = 0; i < 5; i++) tone(n[i], 0.2, "triangle", 0.08, 0, i * 0.09); return; }
+    const n = [523, 523, 523, 698, 659, 698, 880], w = [0, 0.11, 0.22, 0.33, 0.6, 0.7, 0.82];
+    for (let i = 0; i < 7; i++) { const len = i === 6 ? 0.8 : i === 3 ? 0.27 : 0.12; tone(n[i], len, "triangle", 0.08, 0, w[i]); tone(n[i] * 2, len, "square", 0.022, 0, w[i]); }
+    tone(349, 0.8, "triangle", 0.06, 0, 0.82); tone(440, 0.8, "triangle", 0.05, 0, 0.82); noise(0.5, 0.05, 0.82, 2000);
+  },
   lose: () => { const n = [392, 349, 311, 262]; for (let i = 0; i < 4; i++) tone(n[i], 0.28, "sawtooth", 0.045, 0, i * 0.17); }, // 라운드 패배
   snack: () => { tone(523, 0.08, "square", 0.05); tone(784, 0.08, "square", 0.05, 0, 0.08); tone(1047, 0.16, "triangle", 0.06, 1568, 0.16); }, // 간식 고르기
   whistle: (long) => { const n = long ? 8 : 4; for (let i = 0; i < n; i++) tone(i % 2 ? 2350 : 2100, 0.07, "square", 0.03, 0, i * 0.055); tone(2200, long ? 0.5 : 0.25, "sine", 0.05, 0, n * 0.055); }, // 호루라기
 };
 
-let T = 0, overT = 0, overNew = false, S = 1, OVER_LINES = [];
+let T = 0, overT = 0, overNew = false, S = 1, OVER_LINES = [], celebT = 0, medalOn = false, resultLen = 2.4;
 let stage = 0, bossRound = false, endlessRound = 0, cfg = STAGES[0], pendingNext = "";
 let lives = 3, myWins = 0, oppWins = 0, roundNo = 0, roundsWon = 0, totalRounds = 0, prevBest = 0, newBest = false;
 let phase = "intro", phaseT = 0, introLen = 2;
@@ -624,12 +650,14 @@ addButton("whistle", "", () => (L.portrait ? { x: W / 2 - 85, y: H - 84, w: 170,
 function layout() {
   L.portrait = H > W * 1.1;
   S = clamp(Math.min(W / 540, H / 500), 0.5, 1.6);
+  // 두 팀(선생님팀은 더 넓어요)이 깃발이 끝까지 가도 화면 안에 다 보이게 크기를 맞춰요
+  S = Math.max(0.42, Math.min(S, (W / 2 - 4) / ((TEAMS[cfg.team].teacher ? 292 : 262) + 33 * cfg.dist)));
   L.ground = H * (L.portrait ? 0.56 : 0.64);
   L.gw = Math.min(440, L.portrait ? W * 0.84 : W - 200);
   L.gx = (W - L.gw) / 2;
   L.gy = L.portrait ? L.ground + (H - L.ground) * 0.3 : L.ground + (H - L.ground) * 0.5 - L.gh / 2;
 }
-function sx(wx) { return W / 2 + (wx - camX) * S; } // 게임 세계 x → 화면 x (깃발을 반쯤 따라가는 카메라)
+function sx(wx) { return W / 2 + (wx - camX) * S; } // 게임 세계 x → 화면 x (깃발을 대부분 따라가는 카메라)
 function fb(t, c) { fbText = t; fbColor = c; fbT = 0.8; }
 function ev(t, c, d) { evText = t; evColor = c; evT = d; }
 function confetti(n) {
@@ -691,7 +719,7 @@ function playPress(key) {
 function greenHalf() { return Math.min(0.3, cfg.green / 2 + 0.018 * lv.banana); }
 function zoneAt(n) { const d = Math.abs(n - 0.5), g = greenHalf(); return d <= g + 0.02 ? 2 : d <= g + cfg.yel + 0.02 ? 1 : 0; } // 보이는 칸보다 조금 너그럽게
 function tap() {
-  const hx = sx(ropeX * 110 - 125), hy = L.ground - 105 * S;
+  const hx = sx(ropeX * 110 - 118), hy = L.ground - 105 * S;
   if (slipT > 0) { // 미끄럼: 박자 상관없이 마구 탭해서 버텨요
     slipTaps++; mySq[0].kick(-0.2); SFX.weak(false); burst(hx, L.ground, shade(PAL.brn, 0.2), 4, 90); popup(hx, hy, "버텨!", "#ffffff");
     if (slipTaps >= SLIP_NEED) { slipT = 0; ropeV -= 0.3; ev("버텼어요! 다시 영차!", PAL.grn, 1.2); SFX.perfect(); burst(hx, hy, PAL.grn, 12); }
@@ -729,7 +757,7 @@ function update(dt) {
   updateFx(dt); T += dt;
   for (const c of CONF) if (c.life > 0) { c.life -= dt; c.x += (c.vx + Math.sin(T * 3 + c.a) * 30) * dt; c.y += c.vy * dt; c.a += c.va * dt; }
   for (let i = 0; i < 3; i++) { mySq[i].update(dt); oppSq[i].update(dt); }
-  fbT -= dt; evT -= dt; hitMarkT -= dt; ropeWave = Math.max(0, ropeWave - dt * 2);
+  fbT -= dt; evT -= dt; hitMarkT -= dt; celebT -= dt; ropeWave = Math.max(0, ropeWave - dt * 2);
   myLean = Math.max(0, myLean - dt * 3); oppLean = Math.max(0, oppLean - dt * 2.5);
   if (state === "title") return titleScene();
   if (state === "over") { overT += dt; return; }
@@ -738,9 +766,9 @@ function update(dt) {
   if (phase === "intro" || phase === "pull") moveNeedle(gdt);
   if (phase === "intro") { if (phaseT >= introLen) { phase = "pull"; phaseT = 0; SFX.whistle(false); fb("영차!", "#ffffff"); } }
   else if (phase === "pull") updatePull(gdt);
-  else if (phase === "result") { if (phaseT >= 2.4) afterResult(); }
+  else if (phase === "result") { if (phaseT >= resultLen) afterResult(); }
   else if (phase === "snack" && phaseT >= 6) choose(pick); // 고르지 않으면 6초 뒤 자동으로 골라요
-  camX = lerp(camX, ropeX * 110 * 0.45, 1 - Math.exp(-4 * gdt));
+  camX = lerp(camX, ropeX * 110 * 0.7, 1 - Math.exp(-4 * gdt));
 }
 function titleScene() { // 시작 화면 뒤에서 두 팀이 저절로 줄을 당겨요
   cfg = STAGES[0];
@@ -748,7 +776,7 @@ function titleScene() { // 시작 화면 뒤에서 두 팀이 저절로 줄을 �
   ropeX = Math.sin(T * 0.8) * 0.55 + Math.sin(T * 2.1) * 0.08;
   if (ropeX < prev && Math.random() < 0.05) { myLean = 1; mySq[0].kick(-0.25); }
   if (ropeX > prev && Math.random() < 0.05) { oppLean = 1; oppSq[0].kick(-0.25); }
-  myPose = oppPose = 1; camX = ropeX * 110 * 0.45;
+  myPose = oppPose = 1; camX = ropeX * 110 * 0.7;
 }
 function moveNeedle(dt) {
   let sp = cfg.gs;
@@ -776,7 +804,7 @@ function updatePull(dt) {
   if (cfg.slip) {
     if (slipT > 0) {
       slipT -= dt; ropeX += 0.12 * dt;
-      if (Math.random() < 0.3) burst(sx(ropeX * 110 - 125 - Math.random() * 140), L.ground, shade(PAL.brn, 0.15), 2, 110);
+      if (Math.random() < 0.3) burst(sx(ropeX * 110 - 118 - Math.random() * 116), L.ground, shade(PAL.brn, 0.15), 2, 110);
       if (slipT <= 0) fb("미끄러졌어요…", "#ffb3c1");
     } else if ((slipNext -= dt) <= 0) startSlip();
   }
@@ -814,16 +842,22 @@ function endRound(win) {
   phase = "result"; phaseT = 0; totalRounds++; slipT = warnT = 0; ropeV = 0; fever = 0;
   ropeX = clamp(ropeX, -cfg.dist, cfg.dist);
   hitStop(0.15); flash(win ? PAL.crm : PAL.red, 0.3); // 깃발이 선을 넘는 순간 멈춤 + 번쩍
+  resultLen = 2.4; celebT = 0; medalOn = false;
   if (win) {
     const tb = Math.ceil(timeLeft) * 5, cb = roundCombo * 10, add = 100 + tb + cb;
     score += add; roundsWon++; myWins++; myPose = 2; oppPose = 3;
-    const clear = bossRound || (stage < 3 && myWins >= 2);
-    SFX.win(); zoomPunch(clear ? 1.1 : 1.06, 0.35); confetti(clear ? 60 : 30);
+    const clear = bossRound || (stage < 3 && myWins >= 2), big = clear || !!cfg.boss;
     burst(sx(ropeX * 110), L.ground - 40 * S, PAL.yel, 20, 220);
     popup(sx(ropeX * 110), L.ground - 125 * S, `+${add}`, PAL.yel);
-    let t = clear ? (bossRound ? "선생님팀을 이겼어요!" : "스테이지 클리어!") : "이겼어요!", sub = `+${add}점 · 시간 +${tb} · 콤보 +${cb}`;
-    if (!newBest && prevBest > 0 && score > prevBest) { newBest = true; sub = (clear ? t + " " : "") + `+${add}점`; t = "신기록!"; }
-    banner(t, sub, 2.3);
+    if (big) { // 스테이지 클리어·보스 격파: 길게 멈춤 + 크게 확대 + 하얗게 번쩍 + 빛줄기 + 팡파르
+      hitStop(0.3); flash("#ffffff", 0.5); zoomPunch(cfg.boss ? 1.16 : 1.12, 0.6); shake(cfg.boss ? 12 : 7, 0.4);
+      SFX.win(true); confetti(80); celebT = 3; medalOn = !!cfg.boss; resultLen = 3;
+      for (let i = 0; i < 3; i++) burst(sx(ropeX * 110 - 118 - i * 58), L.ground - 80 * S, CCOL[i + 1], 14, 260);
+      if (cfg.boss) burst(sx(ropeX * 110 + 132), L.ground - 20 * S, shade(FIELD, -0.2), 24, 240);
+    } else { SFX.win(); zoomPunch(1.06, 0.35); confetti(30); }
+    let t = cfg.boss ? "선생님팀을 이겼어요!" : clear ? "스테이지 클리어!" : "이겼어요!", sub = cfg.boss ? `보스 격파! +${add}점` : `+${add}점 · 시간 +${tb} · 콤보 +${cb}`;
+    if (!newBest && prevBest > 0 && score > prevBest) { newBest = true; sub = (big ? t + " " : "") + `+${add}점`; t = "신기록!"; }
+    banner(t, sub, big ? 2.9 : 2.3);
   } else {
     lives--; oppWins++; myPose = 3; oppPose = 2; SFX.lose(); shake(10, 0.35);
     banner("졌어요…", lives > 0 ? `목숨이 ${lives}개 남았어요` : "목숨을 다 썼어요", 2.3);
@@ -1024,7 +1058,7 @@ function drawKid(x, fy, dir, shirt, band, pose, lean, sq, s, ph, kind) {
     ctx.moveTo(-12 * s, -54 * s); ctx.lineTo(-15 * s, -30 * s); ctx.moveTo(12 * s, -54 * s); ctx.lineTo(15 * s, -30 * s); ctx.stroke();
     ctx.strokeStyle = PAL.red; ctx.lineWidth = 1.5 * s; ctx.beginPath(); ctx.moveTo(-7 * s, -58 * s); ctx.lineTo(dir * 4 * s, -44 * s); ctx.lineTo(7 * s, -58 * s); ctx.stroke();
     blob(dir * 5 * s, -42 * s, 6 * s, 4.5 * s, PAL.yel, { outline: 1.5 * s });
-  } else if (kind === 1) star5(dir * 5 * s, -43 * s, 7 * s, PAL.red);
+  } else if (kind === 1) { star5(dir * 5 * s, -43 * s, 7 * s, PAL.red); if (medalOn && celebT > 0) medal(dir * 3 * s, -38 * s, 15 * s * ease.outBack(Math.min(1, (3 - celebT) / 0.5))); }
   const hy = -76 * s;
   blob(0, hy, 19 * s, 18 * s, SKIN, { outline: lw });
   if (kind === 2) { // 모자와 굵은 눈썹
@@ -1089,14 +1123,14 @@ function drawField() {
   drawRope(fw, ry);
   const ol = oppPose === 1 ? 0.35 + oppLean * 0.45 : 0.1, ml = myPose === 1 ? 0.35 + myLean * 0.45 : 0.1;
   for (let i = 2; i >= 0; i--) {
-    const big = tch && i === 0, ox = sx(fw + 125 + i * 70 + (tch ? 12 + (i ? 20 : 0) : 0));
+    const big = tch && i === 0, ox = sx(fw + (tch ? (i ? 150 + i * 58 : 132) : 118 + i * 58));
     drawKid(ox, g, -1, team.shirt, team.band, warnT > 0 ? 0 : oppPose === 4 && !big ? 1 : oppPose, ol * (1 - i * 0.12), oppSq[i], S * (big ? 1.4 : 1), i * 1.7 + 1, big ? 2 : 0);
     if (weakT > 0 && state === "play") blob(ox + 14 * S, g - (big ? 140 : 104) * S + Math.sin(T * 6 + i) * 3 * S, 4 * S, 6 * S, shade(PAL.blu, 0.4), { outline: 1.5 });
   }
-  if (fever > 0) { ctx.globalAlpha = 0.25 + 0.1 * Math.sin(T * 12); ctx.fillStyle = PAL.yel; ctx.beginPath(); circ(sx(fw - 125), g - 50 * S, 75 * S); ctx.fill(); ctx.globalAlpha = 1; }
-  for (let i = 2; i >= 0; i--) drawKid(sx(fw - 125 - i * 70), g, 1, ME.shirt, ME.band, myPose, ml * (1 - i * 0.12), mySq[i], S, i * 1.3, i === 0 ? 1 : 0);
+  if (fever > 0) { ctx.globalAlpha = 0.25 + 0.1 * Math.sin(T * 12); ctx.fillStyle = PAL.yel; ctx.beginPath(); circ(sx(fw - 118), g - 50 * S, 75 * S); ctx.fill(); ctx.globalAlpha = 1; }
+  for (let i = 2; i >= 0; i--) drawKid(sx(fw - 118 - i * 58), g, 1, ME.shirt, ME.band, myPose, ml * (1 - i * 0.12), mySq[i], S, i * 1.3, i === 0 ? 1 : 0);
   drawFlag(sx(fw), ry);
-  const fx = sx(fw + (tch ? 137 : 125));
+  const fx = sx(fw + (tch ? 132 : 118));
   if (warnT > 0) { // 와락 경고: 상대 머리 위 느낌표
     const y = g - (tch ? 160 : 122) * S, p = 1 + 0.15 * Math.sin(T * 20);
     blob(fx, y, 16 * S * p, 16 * S * p, countered ? PAL.grn : PAL.red, { outline: 2.5 });
@@ -1248,9 +1282,23 @@ function drawConf() {
   ctx.globalAlpha = 1;
 }
 
+function drawCeleb() { // 스테이지 클리어·보스 격파 때 깃발 뒤에서 도는 빛줄기
+  if (celebT <= 0 || state !== "play") return;
+  const x = sx(ropeX * 110), y = L.ground - 70 * S, R = Math.max(W, H);
+  ctx.globalAlpha = 0.3 * Math.min(1, celebT / 0.5); ctx.fillStyle = "#fff1b8"; ctx.beginPath();
+  for (let i = 0; i < 14; i++) { const t = T * 0.7 + i * TAU / 14; ctx.moveTo(x, y); ctx.lineTo(x + Math.cos(t) * R, y + Math.sin(t) * R); ctx.lineTo(x + Math.cos(t + 0.2) * R, y + Math.sin(t + 0.2) * R); }
+  ctx.fill(); ctx.globalAlpha = 1;
+}
+function medal(x, y, r) { // 보스 격파: 주인공 목에 리본 달린 금메달이 걸려요
+  if (r <= 1) return;
+  for (let k = -1; k <= 1; k += 2) { ctx.fillStyle = k < 0 ? PAL.red : PAL.blu; ctx.beginPath(); ctx.moveTo(x + k * r * 0.2, y - r * 0.6); ctx.lineTo(x + k * r * 0.9, y - r * 2); ctx.lineTo(x + k * r * 0.3, y - r * 2); ctx.lineTo(x - k * r * 0.2, y - r * 0.6); ctx.fill(); }
+  blob(x, y, r, r, PAL.yel, { outline: 2.5 });
+  star5(x, y + r * 0.05, r * 0.55, shade(PAL.yel, 0.45));
+}
 function draw() {
   layout();
   drawBG(state === "title" ? 0 : cfg.bg);
+  drawCeleb();
   beginShake();
   drawField();
   endShake();
