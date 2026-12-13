@@ -533,21 +533,22 @@ function drum(c, when) {
 // 반복 곡: 박자마다 조금 앞서 음을 예약해요. 탭을 바꿨다 돌아오면 밀린 박자는 건너뛰어요.
 // 줄마다 길이가 달라도 돼요. harm 칸에는 화음(배열)을 넣을 수 있고, swing은 엇박을 뒤로 밀어 흔들리게 해요.
 const music = {
-  on: false, song: null, step: 0, next: 0,
+  on: false, song: null, step: 0, next: 0, tp: 0, rate: 1, // tp: 반음 올리기, rate: 빠르기 배수 (위기 때 긴장감)
   start(song) { if (this.on && this.song === song) return; this.song = song; this.on = true; this.step = 0; this.next = 0; },
   stop() { this.on = false; },
   update() {
     if (!audio) return;
     if (!this.on || muted || this.next < audio.currentTime) { this.next = audio.currentTime + 0.05; if (!this.on || muted) return; }
-    const s = this.song, sp = 60 / s.bpm / 4; // 한 칸 = 16분음표
+    const s = this.song, sp = 60 / (s.bpm * this.rate) / 4, tp = this.tp; // 한 칸 = 16분음표
     while (this.next < audio.currentTime + 0.12) {
       const i = this.step;
       let when = this.next - audio.currentTime;
       if (s.swing && i % 4 === 2) when += s.swing * sp;
       const l = trk(s.lead, i), b = trk(s.bass, i), h = trk(s.harm, i), d = s.drum ? s.drum[i % s.drum.length] : ".";
-      if (l) inst(s.leadI, midi(l), when, sp * 0.9, s.leadV || 0.03);
-      if (b) inst(s.bassI, midi(b), when, sp * (s.bassLen || 1.8), s.bassV || 0.05);
-      if (h) { if (typeof h === "number") inst(s.harmI, midi(h), when, sp * 2, s.harmV || 0.02); else for (const n of h) inst(s.harmI, midi(n), when, sp * 2, s.harmV || 0.02); }
+      if (l) inst(s.leadI, midi(l + tp), when, sp * 0.9, s.leadV || 0.03);
+      if (b) inst(s.bassI, midi(b + tp), when, sp * (s.bassLen || 1.8), s.bassV || 0.05);
+      if (h) { if (typeof h === "number") inst(s.harmI, midi(h + tp), when, sp * 2, s.harmV || 0.02); else for (const n of h) inst(s.harmI, midi(n + tp), when, sp * 2, s.harmV || 0.02); }
+      if (tp && i % 2 === 1) drum("h", when); // 위기: 하이햇을 더 촘촘히
       if (d !== ".") drum(d, when);
       this.step++; this.next += sp;
     }
@@ -600,6 +601,9 @@ const SONG_C = { // 보스: 빠른 단조 톱니 베이스 + 탐탐 북 리듬
   drum: "khhtshthkhhtshtt".repeat(3) + "khhtshthktttssss",
 };
 const SONG_C2 = Object.assign({}, SONG_C, { bpm: 166 }); // 딱지왕이 화나면 빨라져요
+// 새 곡이 아니라 같은 곡의 빠르기 변형: 격파 뒤 승리 행진(A), 연장전은 보스 곡(C)이 단계마다 빨라져요
+const SONG_WIN = Object.assign({}, SONG_A, { bpm: 140 });
+const SONG_OT = [Object.assign({}, SONG_C, { bpm: 138 }), Object.assign({}, SONG_C, { bpm: 152 }), SONG_C2];
 
 const STAGES = [
   { tag: "1 모래 운동장", name: "모래 운동장", sub: "기본 대결", duels: 3, opp: 0, dcol: PAL.orange, green: 0.26, aim: 0.9, pow: 0.95, eP: 0.24, resist: 1, slide: 0, wind: 0, song: SONG_A },
@@ -631,10 +635,23 @@ const L = { S: 1, cx: 0, cy: 0, R: 1, ry: 1, ds: 1, meX: 0, meY: 0, opX: 0, opY:
 let stage = 0, duel = 0, phase = "intro", phaseT = 0, evt = 0, tick = 0, overT = 0, introDur = 1;
 let lives = 3, streak = 0, bestStreak = 0, wins = 0, cleared = false, newBest = false, stageDone = false;
 let myThrows = 0, opThrows = 0, bossHp = 0, bossPhase = 1, gold = false, goldNext = false, wind = 0, leafDir = 1;
+// 연장전: 결승(4단계)의 뒷부분. 딱지를 모두 잃을 때까지 꾹이 분신과 계속 대결하고, 2승마다 새 변주가 섞여요
+let extra = false, otWins = 0, otLv = -1, otNo = 0, gustT = 0;
+const OT = { slide: 0, wind: 0, gust: 0, hp2: 0, green: 0.15, eP: 0.45 };
+const OT_VAR = [ // [띠 제목(짧게), 설명] — 단계가 오를수록 이미 나온 규칙을 섞어요
+  ["분신 등장", "딱지를 모두 잃을 때까지 이어져요"], ["미끄럼", "너무 세면 미끄러져요"], ["바람", "바람 반대쪽을 노려요"],
+  ["돌풍", "바람 방향이 자꾸 바뀌어요"], ["큰 분신", "두 번 뒤집어야 이겨요"], ["뒤죽박죽", "규칙이 섞이고 초록이 좁아져요"],
+];
+const OPP_CLONE = { kind: 3, names: ["꾹이 분신"], col: mix(PAL.ink, PAL.blue, 0.38) }, CLONE_D = mix(PAL.yellow, PAL.cream, 0.35);
+const obs = { on: false, nx: 0, nz: 0, hop: 0 }; // 2단계 지우개 장애물
+const GUST_T = 1.7;
+const slideOn = () => STAGES[stage].slide || (extra && OT.slide);
+const gustOn = () => (stage === 2 && duel >= 2) || (extra && OT.gust);
+const windOn = () => STAGES[stage].wind || (STAGES[stage].boss && bossPhase === 2) || (extra && (OT.wind || OT.gust));
 let aimX = 0, aimDir = 1, power = 0, powDir = 1, greenC = 0.6, greenW = 0.26, lockX = 0;
 let poseMe = "idle", poseMeT = 0, poseOp = "idle", poseOpT = 0, opIn = 0, bossDrop = 0, dark = 0, camZ = 1, par = 0;
 let msg = "", msgT = 0, pickSel = 1, pickDone = -1, pickAt = 0;
-const shot = { landX: 0, nz: 0, slide: 0, flip: false, perfect: false, good: false, far: false };
+const shot = { landX: 0, nz: 0, slide: 0, flip: false, perfect: false, good: false, far: false, block: false };
 const oShot = { landX: 0, nz: 0, slide: 0, flip: false };
 const pick = [0, 1, 2], pool = [0, 1, 2, 3, 4];
 const sqMe = squash(), sqOp = squash();
@@ -644,7 +661,7 @@ const dMe = mkD(), dOp = mkD();
 const sxOf = (nx) => L.cx + nx * L.R, syOf = (nz) => L.cy + nz * L.ry;
 const rnd = (a, b) => a + Math.random() * (b - a);
 function josa(name) { const c = name.charCodeAt(name.length - 1) - 0xac00; return name + (c >= 0 && c % 28 ? "과" : "와"); }
-const oppName = () => OPPS[STAGES[stage].opp].names[Math.min(duel, OPPS[STAGES[stage].opp].names.length - 1)];
+const oppName = () => (extra ? `꾹이 분신 ${otNo}호` : OPPS[STAGES[stage].opp].names[Math.min(duel, OPPS[STAGES[stage].opp].names.length - 1)]);
 
 function layout() {
   const port = H > W * 1.1;
@@ -687,20 +704,23 @@ function handPos(me) { // 던지는 손 위치 (딱지를 이 손에 들고 있�
   }
   return _hp;
 }
-const opScale = () => L.S * (STAGES[stage].boss ? 1.3 : 0.92);
+const opScale = () => L.S * (STAGES[stage].boss ? (extra && !OT.hp2 ? 1.1 : 1.3) : 0.92);
 const opXNow = () => L.opX + opIn * opIn * (W - L.opX + 80 * L.S);
-const dSize = (d) => L.ds * (d === dOp && STAGES[stage].boss ? 1.5 : 1);
+const dSize = (d) => L.ds * (d === dOp && STAGES[stage].boss ? (extra && !OT.hp2 ? 1.25 : 1.5) : 1);
+const oppObj = () => (extra ? OPP_CLONE : OPPS[STAGES[stage].opp]);
+const oppDCol = () => (extra ? CLONE_D : STAGES[stage].dcol);
 
 /* ---- 판 흐름 ---- */
 function startGame() {
   if (state === "over") GameSDK.newRound();
   state = "play"; score = 0; lives = 3; streak = 0; bestStreak = 0; wins = 0; cleared = false; newBest = false; goldNext = false; gold = false;
+  otWins = 0; otLv = -1; otNo = 0; obs.on = false;
   for (const k in lv) lv[k] = 0;
   clearFx(); clearDirector(); clearStars();
   goStage(0);
 }
 function goStage(n) {
-  stage = n; duel = 0; bossDrop = 0; dark = 0; camZ = 1; msgT = 0; opIn = 0;
+  stage = n; duel = 0; bossDrop = 0; dark = 0; camZ = 1; msgT = 0; opIn = 0; extra = false; obs.on = false;
   const st = STAGES[n];
   music.start(st.song);
   if (st.boss) {
@@ -712,7 +732,10 @@ function startDuel(mode) { // mode: new 새 상대 / retry 다시 / boss 결승 
   const st = STAGES[stage];
   myThrows = 0; opThrows = 0;
   gold = goldNext; goldNext = false;
-  wind = st.wind || (st.boss && bossPhase === 2) ? (Math.random() < 0.5 ? -1 : 1) * rnd(0.35, st.boss ? 0.7 : 0.75) : 0;
+  if (extra && mode === "new") setupOT();
+  else if (mode === "new" && stage === 1 && duel === 1) banner("지우개 장애물!", "지우개에 맞으면 튕겨 나가요", 1.8);
+  else if (mode === "new" && stage === 2 && duel === 2) banner("돌풍!", "바람 방향이 자꾸 바뀌어요", 1.8);
+  wind = windOn() ? (Math.random() < 0.5 ? -1 : 1) * rnd(0.35, st.boss ? 0.7 : 0.75) : 0;
   if (wind) leafDir = Math.sign(wind);
   dMe.st = "hand"; dMe.ang = 0; dMe.at = 1; dMe.sT = 1;
   if (mode !== "rage") {
@@ -720,7 +743,7 @@ function startDuel(mode) { // mode: new 새 상대 / retry 다시 / boss 결승 
     startFlip(dOp, Math.PI * 2, 1.1, 0.55); // 상대가 딱지를 휙 던져 놓아요
   }
   setPose(true, "idle"); setPose(false, "idle");
-  if (mode === "new" && !st.boss) opIn = 1;
+  if (mode === "new" && (!st.boss || extra)) opIn = 1;
   introDur = director.bannerT > 0 ? Math.max(1.1, director.bannerT * 0.75) : 1.1;
   if (gold) {
     if (director.bannerT > 0) showMsg("금딱지 찬스! 초록 구간이 2배예요", 1.6);
@@ -732,8 +755,8 @@ function startDuel(mode) { // mode: new 새 상대 / retry 다시 / boss 결승 
 }
 function greenFor() {
   const st = STAGES[stage];
-  let gw = stage === 0 && duel === 0 ? 0.32 : st.green;
-  if (st.boss && bossPhase === 2) gw = 0.11;
+  let gw = stage === 0 && duel === 0 ? 0.32 : extra ? OT.green : st.green;
+  if (st.boss && bossPhase === 2) gw = Math.min(gw, 0.11);
   gw *= 1 + 0.3 * lv.thick;
   if (gold) gw *= 2;
   return Math.min(0.6, gw);
@@ -743,9 +766,24 @@ function beginAim() {
   myThrows++; setPhase("aim");
   aimX = rnd(-0.8, 0.8); aimDir = Math.random() < 0.5 ? -1 : 1;
   greenW = greenFor();
-  greenC = clamp(st.slide ? rnd(0.36, 0.58) : rnd(0.48, 0.78), greenW / 2 + 0.04, 0.97 - greenW / 2);
-  power = 0; powDir = 1;
+  greenC = clamp(slideOn() ? rnd(0.36, 0.58) : rnd(0.48, 0.78), greenW / 2 + 0.04, 0.97 - greenW / 2);
+  power = 0; powDir = 1; gustT = 0;
+  obs.on = stage === 1 && duel >= 1 && !extra; // 2단계 2번째 대결부터 상대 딱지 옆에 지우개
+  if (obs.on) { const sd = dOp.nx > 0.4 ? -1 : dOp.nx < -0.4 ? 1 : Math.random() < 0.5 ? -1 : 1; obs.nx = clamp(dOp.nx + sd * 0.28, -0.85, 0.85); obs.nz = clamp(dOp.nz + 0.05, -0.7, 0.5); }
   setPose(true, "ready");
+}
+function setupOT() { // 연장전 한 판 준비: 2승마다 변주 단계가 올라요
+  otNo++;
+  const lvl = Math.floor(otWins / 2);
+  OT.green = Math.max(0.09, 0.16 - 0.012 * lvl); OT.eP = Math.min(0.62, 0.42 + 0.03 * lvl);
+  if (lvl < 5) { OT.slide = lvl === 1 || lvl === 4 ? 1 : 0; OT.wind = lvl === 2 ? 1 : 0; OT.gust = lvl === 3 ? 1 : 0; OT.hp2 = lvl === 4 ? 1 : 0; }
+  else { OT.slide = Math.random() < 0.5 ? 1 : 0; OT.gust = Math.random() < 0.5 ? 1 : 0; OT.wind = OT.gust ? 0 : 1; OT.hp2 = otNo % 3 === 0 ? 1 : 0; }
+  bossHp = OT.hp2 ? 2 : 1; bossPhase = 1;
+  if (lvl !== otLv) {
+    otLv = lvl; const v = OT_VAR[Math.min(lvl, OT_VAR.length - 1)];
+    banner(`연장전 ${lvl + 1}: ${v[0]}!`, v[1], 2.2); flash(PAL.orange, 0.2);
+    music.start(SONG_OT[Math.min(2, Math.floor(lvl / 2))]);
+  }
 }
 function lockAim(auto) {
   lockX = aimX; sfx.tap(); setPhase("power");
@@ -759,17 +797,18 @@ function lockPower(auto) {
   let powQ = 1, over = 0;
   shot.perfect = false; shot.good = false;
   if (power >= bot && power <= top) { shot.good = true; shot.perfect = Math.abs(power - greenC) <= greenW * 0.2; }
-  else if (power > top) { over = power - top; powQ = st.slide ? 1 : clamp(1 - over / 0.22, 0, 1); }
+  else if (power > top) { over = power - top; powQ = slideOn() ? 1 : clamp(1 - over / 0.22, 0, 1); }
   else powQ = clamp(1 - (bot - power) / 0.22, 0, 1);
   shot.landX = clamp(lockX + wind * windMul(), -0.95, 0.95);
-  shot.slide = st.slide ? over * 2.4 * slideMul() : 0;
+  shot.slide = slideOn() ? over * 2.4 * slideMul() : 0;
   shot.nz = dOp.nz + 0.06;
-  const big = st.boss ? 0.05 : 0, d = Math.hypot(shot.landX - dOp.nx, shot.slide);
+  const big = st.boss ? (extra && !OT.hp2 ? 0.03 : 0.05) : 0, d = Math.hypot(shot.landX - dOp.nx, shot.slide);
   const aimQ = d <= 0.1 + big ? 1 : clamp(1 - (d - 0.1 - big) / 0.35, 0, 1);
   shot.far = d > 0.45 + big;
+  shot.block = obs.on && Math.abs(shot.landX - obs.nx) < 0.1 && Math.abs(shot.landX - dOp.nx) > 0.14; // 지우개에 맞음
   let ch = shot.perfect && aimQ >= 1 ? 1 : clamp(0.08 + 0.87 * aimQ * powQ, 0, 0.95) * st.resist;
   if (stage === 0 && duel === 0) ch = Math.min(1, ch + 0.1);
-  shot.flip = !shot.far && Math.random() < ch;
+  shot.flip = !shot.far && !shot.block && Math.random() < ch;
   const g = gaugeRect(), gy = g.y + g.h * (1 - power);
   if (shot.perfect) { bang(g.x - 46 * L.S, gy, "완벽!", PAL.yellow); starBurst(g.x + g.w / 2, gy, 12); sfx.perfect(); }
   else if (shot.good) popup(g.x - 56, gy, "좋아요!", PAL.green);
@@ -783,14 +822,17 @@ function impactMine() {
   dMe.st = "ground"; dMe.nx = shot.landX; dMe.nz = shot.nz; dMe.ang = 0; dMe.at = 1;
   sfx.slam(); shake(shot.flip ? 9 : 6, 0.2); sqMe.kick(-0.3);
   burst(x, y, dustCol(), 16, 230); bang(x, y - 40 * L.S, "쾅!", PAL.orange);
-  if (shot.slide > 0.03) { startSlide(dMe, dMe.nx, clamp(shot.nz - shot.slide, -0.75, 0.5), 0.45); popup(x, y - 66 * L.S, "미끄러졌어요!", PAL.cream); }
+  if (shot.block) { // 지우개에 맞고 바깥쪽으로 튕겨 나가요
+    startSlide(dMe, clamp(obs.nx + Math.sign(obs.nx - dOp.nx) * 0.22, -0.9, 0.9), clamp(shot.nz + 0.1, -0.75, 0.5), 0.35);
+    obs.hop = 1; popup(x, y - 62 * L.S, "지우개에 막혔어요!", PAL.cream);
+  } else if (shot.slide > 0.03) { startSlide(dMe, dMe.nx, clamp(shot.nz - shot.slide, -0.75, 0.5), 0.45); popup(x, y - 62 * L.S, "미끄러졌어요!", PAL.cream); }
   if (shot.flip) {
     startFlip(dOp, dOp.ang + Math.PI, st.boss ? 1.6 : 1.3, 0.6);
     hitStop(0.09); zoomPunch(1.08, 0.3); flash("#ffffff", 0.18); sfx.flip(); starBurst(sxOf(dOp.nx), syOf(dOp.nz), 10);
   } else {
     startFlip(dOp, dOp.ang, 0.25, 0.3);
-    if (st.slide && !shot.far) startSlide(dOp, clamp(dOp.nx + Math.sign(dOp.nx - shot.landX || 1) * 0.1, -0.8, 0.8), clamp(dOp.nz - 0.12, -0.7, 0.4), 0.4);
-    popup(x, y - 86 * L.S, shot.far ? "빗나갔어요" : "아깝다!", "#ffffff");
+    if (slideOn() && !shot.far && !shot.block) startSlide(dOp, clamp(dOp.nx + Math.sign(dOp.nx - shot.landX || 1) * 0.1, -0.8, 0.8), clamp(dOp.nz - 0.12, -0.7, 0.4), 0.4);
+    if (!shot.block) popup(x, y - 86 * L.S, shot.far ? "빗나갔어요" : "아깝다!", "#ffffff");
   }
   setPhase("impact");
 }
@@ -798,19 +840,19 @@ function beginOpp() {
   const st = STAGES[stage];
   opThrows++; setPhase("oThrow");
   backToHand(dOp); setPose(false, "ready"); setPose(true, "idle");
-  let p = stage === 0 && duel === 0 ? 0.12 : st.eP;
-  if (st.boss && bossPhase === 2) p = 0.55;
+  let p = stage === 0 && duel === 0 ? 0.12 : extra ? OT.eP : st.eP;
+  if (st.boss && bossPhase === 2) p = Math.max(p, 0.55);
   oShot.flip = Math.random() < p;
   const sg = Math.random() < 0.5 ? -1 : 1;
   oShot.landX = clamp(dMe.nx + (oShot.flip ? rnd(-0.04, 0.04) : sg * rnd(0.2, 0.48)), -0.85, 0.85);
   oShot.nz = clamp(dMe.nz - 0.04 + (oShot.flip ? 0 : rnd(-0.2, 0.2)), -0.6, 0.45);
-  oShot.slide = st.slide && !oShot.flip && Math.random() < 0.5 ? rnd(0.15, 0.35) : 0;
+  oShot.slide = slideOn() && !oShot.flip && Math.random() < 0.5 ? rnd(0.15, 0.35) : 0;
 }
 function impactOpp() {
   const x = sxOf(oShot.landX), y = syOf(oShot.nz);
   dOp.st = "ground"; dOp.nx = oShot.landX; dOp.nz = oShot.nz; dOp.ang = 0; dOp.at = 1;
   sfx.slam(); shake(5, 0.15); sqOp.kick(-0.25);
-  burst(x, y, dustCol(), 12, 200); bang(x, y - 40 * L.S, "쾅!", STAGES[stage].dcol);
+  burst(x, y, dustCol(), 12, 200); bang(x, y - 40 * L.S, "쾅!", oppDCol());
   if (oShot.slide) startSlide(dOp, dOp.nx, clamp(dOp.nz + oShot.slide, -0.6, 0.55), 0.45);
   if (oShot.flip) { startFlip(dMe, dMe.ang + Math.PI, 1.3, 0.6); hitStop(0.07); sfx.flip(); }
   else { startFlip(dMe, dMe.ang, 0.25, 0.3); popup(sxOf(dMe.nx), syOf(dMe.nz) - 50 * L.S, "휴, 버텼어요!", "#ffffff"); }
@@ -819,18 +861,20 @@ function impactOpp() {
 function confetti(x, y, n = 8) { burst(x, y, PAL.yellow, n, 340); burst(x, y, PAL.orange, n, 340); burst(x, y, PAL.blue, n, 340); burst(x, y, PAL.green, n, 340); }
 function winDuel() {
   wins++; streak++; bestStreak = Math.max(bestStreak, streak);
+  if (extra) otWins++;
   const x = sxOf(dOp.nx), y = syOf(dOp.nz) - 50 * L.S;
   let add = 100; popup(x, y, "+100", PAL.yellow);
   if (myThrows === 1) { add += 50; popup(x, y - 22, "한 번에! +50", PAL.cream); }
   if (streak >= 2) { add += streak * 20; popup(x, y - 44, `${streak}연승 +${streak * 20}`, PAL.orange); }
   score += add;
-  if (streak % 3 === 0 && !STAGES[stage].boss) { goldNext = true; popup(L.meX, L.meY - 140 * L.S, "다음 판 금딱지!", PAL.yellow); }
+  if (streak % 3 === 0 && (!STAGES[stage].boss || extra)) { goldNext = true; popup(L.meX, L.meY - 140 * L.S, "다음 판 금딱지!", PAL.yellow); }
   setPose(true, "win"); setPose(false, "lose"); sqMe.kick(0.4);
   confetti(x, y + 20, 5);
   setPhase("win");
 }
 function afterWin() {
   const st = STAGES[stage];
+  if (extra) { stageDone = false; openPick(); return; } // 연장전은 끝없이 이어져요
   if (duel + 1 >= st.duels) {
     stageDone = true; setPhase("stageClear");
     hitStop(0.12); zoomPunch(1.1, 0.4); flash(PAL.yellow, 0.3); confetti(W / 2, H * 0.45, 10); sfx.fanfare(true);
@@ -871,10 +915,15 @@ function bossDefeated() {
   hitStop(0.2); zoomPunch(1.15, 0.5); flash(PAL.yellow, 0.45); shake(10, 0.4);
   confetti(W * 0.3, H * 0.4, 10); confetti(W * 0.7, H * 0.4, 10); starBurst(sxOf(dOp.nx), syOf(dOp.nz), 16);
   sfx.fanfare(true); banner("딱지왕 격파!", "운동장 딱지왕이 되었어요!", 2.6);
+  cleared = true; music.start(SONG_WIN); // 승리 행진으로 음악 전환
   setPhase("finale");
 }
+function startOvertime() { // 결승 뒷부분: 연장전 (스테이지 수는 그대로 4)
+  extra = true; otWins = 0; otLv = -1; otNo = 0; stageDone = false; obs.on = false; bossDrop = 0; dark = 0; camZ = 1;
+  openPick();
+}
 function endGame(clear) {
-  state = "over"; overT = 0; cleared = clear; music.stop();
+  state = "over"; overT = 0; if (clear) cleared = true; music.stop(); music.tp = 0; music.rate = 1;
   newBest = score > best && score > 0;
   best = Math.max(best, score);
   GameSDK.submitScore(score);
@@ -916,6 +965,14 @@ function bang(x, y, s, c) { const b = BANGS[bangNext]; bangNext = (bangNext + 1)
 const LEAVES = [];
 for (let i = 0; i < 12; i++) LEAVES.push({ x: Math.random(), y: Math.random(), r: Math.random() * TAU, s: rnd(0.6, 1.2) });
 
+function updateGust(dt) { // 돌풍: 조준·힘 맞추는 동안 바람 방향이 정해진 간격으로 바뀌어요 (표지판에 남은 시간이 보여요)
+  if (!gustOn() || !wind) return;
+  gustT += dt;
+  if (gustT >= GUST_T) {
+    gustT = 0; wind = -Math.sign(wind) * rnd(0.4, 0.75); leafDir = Math.sign(wind);
+    popup(L.cx - L.R * 0.3, Math.max(100, L.gY - 34 * L.S) - 32, "돌풍!", PAL.yellow); shake(2, 0.08);
+  }
+}
 function update(dt) {
   const gdt = updateDirector(dt); // hitStop 중에는 0
   updateFx(dt); sqMe.update(dt); sqOp.update(dt);
@@ -932,6 +989,10 @@ function update(dt) {
   // 카메라: 조준선을 따라 배경이 살짝 움직여요 (먼 겹은 느리게, 가까운 겹은 빠르게)
   const want = phase === "aim" ? -aimX * 26 * L.S : phase === "power" || phase === "throw" ? -lockX * 26 * L.S : 0;
   par = lerp(par, want, Math.min(1, dt * 3));
+  // 위기(딱지 1장): 음악이 반음 올라가고 조금 빨라져요
+  const crisis = state === "play" && lives === 1;
+  music.tp = crisis ? 1 : 0; music.rate = crisis ? 1.08 : 1;
+  if (obs.hop > 0) obs.hop = Math.max(0, obs.hop - dt * 3);
   if (state === "over") { overT += dt; return; }
   if (gdt === 0) return;
   phaseT += gdt; poseMeT += gdt; poseOpT += gdt;
@@ -946,11 +1007,13 @@ function update(dt) {
     aimX += aimDir * sp * gdt;
     if (aimX > 0.85) { aimX = 0.85; aimDir = -1; } else if (aimX < -0.85) { aimX = -0.85; aimDir = 1; }
     if (phaseT >= AIM_T) lockAim(true);
+    updateGust(gdt);
   }
   else if (phase === "power") {
     power += powDir * st.pow * gdt;
     if (power > 1) { power = 1; powDir = -1; } else if (power < 0) { power = 0; powDir = 1; }
     if (phaseT >= POW_T) lockPower(true);
+    else updateGust(gdt);
   }
   else if (phase === "throw") {
     if (!(evt & 1) && phaseT >= WIND_UP) { evt |= 1; launch(dMe, true, shot.landX, shot.nz); }
@@ -958,7 +1021,7 @@ function update(dt) {
   }
   else if (phase === "impact") {
     if (shot.flip) {
-      if (phaseT >= 1.0) { if (st.boss) { if (bossHp > 1) bossRage(); else { bossHp = 0; winDuel(); bossDefeated(); } } else winDuel(); }
+      if (phaseT >= 1.0) { if (st.boss) { if (bossHp > 1) bossRage(); else { bossHp = 0; winDuel(); if (!extra) bossDefeated(); } } else winDuel(); }
     } else if (phaseT >= 0.85) { if (opThrows < 3) beginOpp(); else drawDuel(); }
   }
   else if (phase === "oThrow") {
@@ -994,7 +1057,8 @@ function update(dt) {
     if (!(evt & 1) && phaseT >= 0.5) { // 딱지가 퉁 하고 원래대로 돌아와요
       evt |= 1; startFlip(dOp, dOp.ang + Math.PI, 1.4, 0.5); sfx.slam(); shake(8, 0.25); flash(PAL.orange, 0.2); zoomPunch(1.06, 0.25);
       bang(sxOf(dOp.nx), syOf(dOp.nz) - 50 * L.S, "퉁!", PAL.yellow); sqOp.kick(0.4);
-      banner("딱지왕이 화났어요!", "초록 구간이 좁아지고 바람이 불어요", 2.0); music.start(SONG_C2);
+      if (extra) banner("큰 분신이 버텨요!", "한 번 더 뒤집어요 — 바람도 불어요", 2.0);
+      else { banner("딱지왕이 화났어요!", "초록 구간이 좁아지고 바람이 불어요", 2.0); music.start(SONG_C2); }
     }
     if (!(evt & 2) && phaseT >= 1.2) { evt |= 2; backToHand(dMe); setPose(true, "idle"); }
     if (phaseT >= 2.3) startDuel("rage");
@@ -1004,7 +1068,7 @@ function update(dt) {
       evt |= 1; const bonus = lives * 150; score += bonus; sfx.perfect();
       showMsg(`남은 딱지 ${lives}장 × 150 = +${bonus}`, 1.6); confetti(W / 2, H * 0.5, 8);
     }
-    if (phaseT >= 3.3) endGame(true);
+    if (phaseT >= 3.3) startOvertime();
   }
 }
 /* ---- 배경 4가지 (먼 겹은 느리게, 가까운 겹은 빠르게 움직여요) ---- */
@@ -1203,7 +1267,7 @@ const GOLD_O = { gold: true }, BOSS_O = { eyes: true };
 function myCol() { return gold ? PAL.yellow : PAL.blue; }
 function drawD(d, me) { // 상태에 맞게 딱지 하나 그리기
   if (d.st === "none") return;
-  const col = me ? myCol() : STAGES[stage].dcol, o = me ? (gold ? GOLD_O : null) : STAGES[stage].boss ? BOSS_O : null, sz = dSize(d);
+  const col = me ? myCol() : oppDCol(), o = me ? (gold ? GOLD_O : null) : STAGES[stage].boss ? BOSS_O : null, sz = dSize(d);
   if (d.st === "hand") { const h = handPos(me); drawDdakji(h.x + (me ? 6 : -6) * L.S, h.y - 10 * L.S, sz * 0.8, col, 1.05, me ? 0.25 : -0.25, o); return; }
   if (d.st === "fly") {
     const u = d.t, ex = sxOf(d.nx), ey = syOf(d.nz), drift = me ? wind * windMul() * L.R : 0;
@@ -1348,7 +1412,7 @@ function drawGauge() {
   ctx.globalAlpha = phase === "aim" ? 0.55 : 1;
   rrect(g.x - 4, g.y - 4, g.w + 8, g.h + 8, 8, shade(PAL.ink, -0.2), { outline: 2 });
   ctx.fillStyle = shade(PAL.ink, 0.25); ctx.fillRect(g.x, g.y, g.w, g.h);
-  if (st.slide) { // 너무 세면 미끄러지는 구간 (빗금)
+  if (slideOn()) { // 너무 세면 미끄러지는 구간 (빗금)
     ctx.fillStyle = shade(PAL.orange, -0.15); ctx.fillRect(g.x, g.y, g.w, yOf(top) - g.y);
     ctx.strokeStyle = shade(PAL.orange, 0.3); ctx.lineWidth = 3; ctx.beginPath();
     for (let y = g.y; y < yOf(top); y += 10) { ctx.moveTo(g.x, y + 8); ctx.lineTo(g.x + g.w, y); } ctx.stroke();
@@ -1379,8 +1443,13 @@ function drawReticle() {
 }
 function drawWindSign() {
   const x = L.cx - L.R * 0.3, y = Math.max(100, L.gY - 34 * L.S), str = Math.abs(wind), n = str > 0.62 ? 3 : str > 0.48 ? 2 : 1, dir = Math.sign(wind);
-  panel(x - 66, y - 19, 132, 38, "#fffaf0");
-  text("바람", x - 36, y, 15, "center", "bold", PAL.ink);
+  const gu = gustOn() && (phase === "aim" || phase === "power");
+  panel(x - 66, y - 19, 132, 38, gu && gustT < 0.3 ? PAL.yellow : "#fffaf0");
+  text(gustOn() ? "돌풍" : "바람", x - 36, y, 15, "center", "bold", PAL.ink);
+  if (gu) { // 다음 돌풍까지 남은 시간
+    ctx.fillStyle = "rgba(0,0,0,.35)"; ctx.fillRect(x - 58, y + 12, 116, 4);
+    ctx.fillStyle = PAL.orange; ctx.fillRect(x - 58, y + 12, 116 * (1 - gustT / GUST_T), 4);
+  }
   ctx.strokeStyle = PAL.blue; ctx.lineWidth = 4; ctx.lineCap = "round"; ctx.beginPath();
   for (let i = 0; i < n; i++) { const cx = x + 4 + i * 16 + (dir < 0 ? 16 * (3 - n) : 0) + Math.sin(tick * 6) * 2 * dir; ctx.moveTo(cx - 5 * dir, y - 8); ctx.lineTo(cx + 5 * dir, y); ctx.lineTo(cx - 5 * dir, y + 8); }
   ctx.stroke();
@@ -1431,10 +1500,16 @@ function drawWorld() {
   drawArena();
   // 상대 (경기장 뒤쪽)
   if (state === "title") drawCritter(OPPS[0], L.opX, L.opY, L.S * 0.92, tick % 2.6 > 1.3 ? "lose" : "idle", tick % 2.6, SCARF[0]);
-  else drawCritter(OPPS[st.opp], opXNow(), L.opY - bossDrop, opScale(), poseOp, poseOpT, st.boss ? null : SCARF[duel % 4]);
+  else drawCritter(oppObj(), opXNow(), L.opY - bossDrop, opScale(), poseOp, poseOpT, st.boss ? null : SCARF[duel % 4]);
   if (dark > 0 && st.boss) { ctx.globalAlpha = dark; ctx.fillStyle = "#000000"; ctx.fillRect(-W, -H, W * 3, H * 3); ctx.globalAlpha = 1; drawCritter(OPPS[3], opXNow(), L.opY - bossDrop, opScale(), poseOp, poseOpT, null); }
   if (state === "title") return drawTitleScene();
   // 바닥 딱지 → 조준선 → 노라라 → 나는 딱지 순서
+  if (obs.on && state === "play") { // 지우개 장애물 (분홍 지우개 + 파란 종이 띠)
+    const w = L.ds * 0.78, h = L.ds * 0.4, x = sxOf(obs.nx), gy = syOf(obs.nz), y = gy - Math.sin(obs.hop * Math.PI) * 16 * L.S;
+    groundShadow(x, gy + h * 0.35, w * 1.15, 0.25);
+    rrect(x - w / 2, y - h / 2, w, h, h * 0.3, PINK, { outline: 2 });
+    rrect(x - w * 0.02, y - h / 2 - 1, w * 0.5, h + 2, 2, PAL.blue, { outline: 2 });
+  }
   if (dOp.st === "ground" || dOp.st === "none") drawD(dOp, false);
   if (dMe.st === "ground") drawD(dMe, true);
   if (state === "play" && (phase === "aim" || phase === "power" || (phase === "throw" && !(evt & 1)))) drawReticle();
@@ -1470,7 +1545,8 @@ function drawHUD() {
   const slots = Math.max(3, lives);
   for (let i = 0; i < slots; i++) { ctx.globalAlpha = i < lives ? 1 : 0.3; drawDdakji(26 + i * 30, 58, 24, i < lives ? myCol() : "#8a8a8a", 0, 0, null); }
   ctx.globalAlpha = 1;
-  textOutline(st.boss ? `결승 · 남은 뒤집기 ${Math.max(0, bossHp)}` : `${stage + 1}단계 · 대결 ${Math.min(duel + 1, st.duels)}/${st.duels}`, W - 64, 26, 15, "#ffffff", "#1b1b1f", "right");
+  if (lives === 1 && state === "play") { ctx.globalAlpha = 0.6 + 0.4 * Math.sin(tick * 8); textOutline("마지막 딱지!", 26 + slots * 30 - 8, 58, 15, PAL.orange, "#1b1b1f", "left"); ctx.globalAlpha = 1; }
+  textOutline(extra ? `연장전 ${otLv + 1} · ${otWins}승` : st.boss ? `결승 · 남은 뒤집기 ${Math.max(0, bossHp)}` : `${stage + 1}단계 · 대결 ${Math.min(duel + 1, st.duels)}/${st.duels}`, W - 64, 26, 15, "#ffffff", "#1b1b1f", "right");
   if (streak >= 2) textOutline(`${streak}연승!`, W - 14, 68, 16, PAL.yellow, "#1b1b1f", "right");
   if (gold) textOutline("금딱지!", W - 14, streak >= 2 ? 90 : 68, 15, PAL.yellow, "#1b1b1f", "right");
   if (wind && state === "play" && director.bannerT <= 0 && /^(intro|aim|power|throw|impact|meBack|oThrow|oImpact)$/.test(phase)) drawWindSign();
@@ -1493,8 +1569,8 @@ function drawHUD() {
     textOutline(t, L.cx, hy, fitSize(18), "#ffffff", "#1b1b1f");
     ctx.fillStyle = "rgba(0,0,0,.35)"; ctx.fillRect(L.cx - w / 2, hy + 16, w, 6);
     ctx.fillStyle = left < 0.3 ? PAL.orange : PAL.yellow; ctx.fillRect(L.cx - w / 2, hy + 16, w * left, 6);
-    const tip = st.slide ? "너무 세면 미끄러져요" : wind ? (wind > 0 ? "바람 →: 왼쪽을 노려요" : "바람 ←: 오른쪽을 노려요") : "";
-    if (tip && (duel === 0 || myThrows === 1)) text(tip, L.cx, hy + 36, 14, "center", "bold", PAL.yellow);
+    const tip = obs.on ? "지우개 쪽으로 빗나가면 막혀요" : slideOn() && !wind ? "너무 세면 미끄러져요" : wind ? (wind > 0 ? "바람 →: 왼쪽을 노려요" : "바람 ←: 오른쪽을 노려요") : "";
+    if (tip && (duel === 0 || myThrows === 1 || gustOn() || extra)) text(tip, L.cx, hy + 36, 14, "center", "bold", PAL.yellow);
   } else if (state === "play" && (phase === "oThrow" || phase === "oImpact")) textOutline("상대 차례예요", L.cx, hy, fitSize(17), PAL.cream, "#1b1b1f");
   if (msgT > 0 && state === "play") { ctx.globalAlpha = Math.min(1, msgT / 0.25); textOutline(msg, L.cx, hy, fitSize(21), PAL.yellow, "#1b1b1f"); ctx.globalAlpha = 1; }
   if (state === "play" && (phase === "aim" || phase === "power" || phase === "throw" || phase === "impact")) drawGauge();
@@ -1521,7 +1597,7 @@ function draw() {
   if (state === "play" && phase === "pick") drawPick();
   if (state === "title") drawTitle("쾅! 노라라 딱지치기 왕", "두 번 탭해서 조준과 힘을 맞춰요", Math.max(fitSize(170) / 2 + 12, H * 0.33));
   if (state === "over") {
-    const lines = [cleared ? "도달 스테이지: 결승 클리어!" : `도달 스테이지 ${stage + 1}/4 ${STAGES[stage].name}`, `이긴 대결 ${wins}번`, `최고 연승 ${bestStreak}연승`];
+    const lines = [cleared ? (extra ? `결승 클리어 · 연장전 ${otLv + 1}단계 ${otWins}승` :"도달 스테이지: 결승 클리어!") : `도달 스테이지 ${stage + 1}/4 ${STAGES[stage].name}`, `이긴 대결 ${wins}번`, `최고 연승 ${bestStreak}연승`];
     drawOver(score, best, lines, cleared ? "딱지왕 등극!" : "게임 끝");
     if (newBest) {
       const h = fitSize(150) + lines.length * fitSize(24), top = (H - h) / 2, w = Math.min(W - 32, 420), sc = 1 + 0.06 * Math.sin(tick * 6);
@@ -1534,8 +1610,9 @@ function draw() {
 
 // 검수용 손잡이: 검수 에이전트가 빨리 감기로 뒤쪽 스테이지·보스를 확인할 때 써요. 화면에는 영향이 없어요.
 window.__studio = {
-  info: () => ({ state, stage: stage + 1, stages: STAGES.length, duel: duel + 1, phase, score, lives, streak, wins, bossHp, ups: Object.assign({}, lv) }),
-  stage: (n) => { if (state !== "play") startGame(); clearDirector(); goStage(clamp(n - 1, 0, STAGES.length - 1)); },
+  info: () => ({ state, stage: stage + 1, stages: STAGES.length, duel: duel + 1, phase, score, lives, streak, wins, bossHp, overtime: extra, otLevel: otLv + 1, otWins, ups: Object.assign({}, lv) }),
+  // n = 1~4 스테이지. n = 5는 결승 뒤 연장전으로 바로 가요 (연장전은 결승의 뒷부분이라 스테이지 수는 4 그대로예요)
+  stage: (n) => { if (state !== "play") startGame(); clearDirector(); goStage(clamp(n - 1, 0, STAGES.length - 1)); if (n > STAGES.length) { cleared = true; startOvertime(); } },
 };
 // ---- 여기까지 ----
 
