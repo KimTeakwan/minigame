@@ -1,0 +1,1647 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>쏴아~ 노라라 꽃밭 물주기</title>
+<style>
+  /* 창을 꽉 채우고 스크롤·선택·길게 누르기 메뉴를 막아요 */
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #1b1b1f; }
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "Malgun Gothic", "Noto Sans KR", sans-serif;
+    touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none;
+  }
+  canvas { display: block; width: 100vw; height: 100vh; }
+  #mute {
+    position: fixed; top: 8px; right: 8px; width: 48px; height: 48px; border: 0; border-radius: 12px;
+    background: rgba(255,255,255,.14); color: #fff; font-size: 18px; cursor: pointer;
+  }
+</style>
+</head>
+<body>
+<canvas id="game"></canvas>
+<button id="mute" aria-label="소리 끄기">🔊</button>
+<script>
+/* ===== 게임 SDK: 리더보드 + 멀티 (public/sdk.js와 같은 코드. 지우지 마세요) ===== */
+/* 멀티 게임 쓰는 법은 games/README.md의 "멀티 게임"을 보세요 */
+(function () {
+  var sent = false;
+  var standalone = window.parent === window; // 파일을 직접 열었을 때
+  var listeners = { message: [], players: [], emote: [], error: [] };
+  var room = { joined: false, roomId: null, me: null, players: [], hostId: null, maxPlayers: 0 };
+  var waiting = [];
+
+  function post(msg) {
+    if (!standalone) window.parent.postMessage(msg, "*");
+  }
+  function emit(name, a, b) {
+    var list = listeners[name] || [];
+    for (var i = 0; i < list.length; i++) {
+      try { list[i](a, b); } catch (e) { setTimeout(function () { throw e; }); }
+    }
+  }
+  function settle(ok, value) {
+    var list = waiting;
+    waiting = [];
+    for (var i = 0; i < list.length; i++) {
+      clearTimeout(list[i].timer);
+      ok ? list[i].resolve(value) : list[i].reject(new Error(value));
+    }
+  }
+
+  window.addEventListener("message", function (event) {
+    if (standalone || event.source !== window.parent) return; // 바깥 플레이 페이지에서 온 것만
+    var m = event.data;
+    if (!m || typeof m !== "object") return;
+    if (m.type === "GAMESDK_MP_JOINED") {
+      room = { joined: true, roomId: m.roomId, me: m.me, players: m.players || [], hostId: m.hostId, maxPlayers: m.maxPlayers };
+      settle(true, { roomId: room.roomId, me: room.me, players: room.players, hostId: room.hostId, maxPlayers: room.maxPlayers });
+      emit("players", room.players, room.hostId);
+    } else if (m.type === "GAMESDK_MP_PLAYERS") {
+      room.players = m.players || [];
+      room.hostId = m.hostId;
+      emit("players", room.players, room.hostId);
+    } else if (m.type === "GAMESDK_MP_MESSAGE") {
+      emit("message", m.data, m.from);
+    } else if (m.type === "GAMESDK_MP_EMOTE") {
+      emit("emote", m.key, m.from);
+    } else if (m.type === "GAMESDK_MP_ERROR") {
+      if (!room.joined) settle(false, m.message);
+      emit("error", m.message);
+    }
+  });
+
+  window.GameSDK = {
+    submitScore: function (score) {
+      if (sent) return; // 한 판에 한 번만
+      if (typeof score !== "number" || !isFinite(score)) return;
+      sent = true;
+      post({ type: "GAMESDK_SCORE", score: score });
+    },
+    // 새 판을 시작할 때 부르면 다시 점수를 보낼 수 있어요.
+    newRound: function () {
+      sent = false;
+      post({ type: "GAMESDK_NEW_ROUND" });
+    },
+    multi: {
+      join: function () {
+        return new Promise(function (resolve, reject) {
+          if (standalone) return reject(new Error("사이트 밖에서는 멀티를 쓸 수 없어요"));
+          var w = { resolve: resolve, reject: reject, timer: 0 };
+          w.timer = setTimeout(function () {
+            waiting = waiting.filter(function (x) { return x !== w; });
+            reject(new Error("방에 들어가지 못했어요 (응답 없음)"));
+          }, 8000);
+          waiting.push(w);
+          post({ type: "GAMESDK_MP_JOIN" });
+        });
+      },
+      send: function (data) { if (room.joined) post({ type: "GAMESDK_MP_SEND", data: data }); },
+      emote: function (key) { if (room.joined) post({ type: "GAMESDK_MP_EMOTE", key: key }); },
+      lock: function (locked) { if (room.joined) post({ type: "GAMESDK_MP_LOCK", locked: locked !== false }); },
+      leave: function () {
+        if (!room.joined) return;
+        room = { joined: false, roomId: null, me: null, players: [], hostId: null, maxPlayers: 0 };
+        post({ type: "GAMESDK_MP_LEAVE" });
+      },
+      on: function (name, fn) { if (listeners[name] && typeof fn === "function") listeners[name].push(fn); },
+      me: function () { return room.me; },
+      players: function () { return room.players.slice(); },
+      hostId: function () { return room.hostId; },
+      isHost: function () { return !!room.me && room.me.id === room.hostId; },
+    },
+  };
+})();
+
+/* ===== 화면 크기 (고해상도 화면 대응) ===== */
+const canvas = document.getElementById("game");
+const ctx = canvas.getContext("2d");
+let W = 0, H = 0, DPR = 1;
+function resize() {
+  DPR = Math.min(window.devicePixelRatio || 1, 2);
+  W = window.innerWidth; H = window.innerHeight;
+  canvas.width = Math.round(W * DPR); canvas.height = Math.round(H * DPR);
+  ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+}
+window.addEventListener("resize", resize);
+resize();
+
+/* ===== 소리 (Web Audio로 직접 만들어요. 첫 입력 뒤에 켜져요) ===== */
+let audio = null, muted = false;
+function beep(freq, dur = 0.08, type = "square", vol = 0.08) {
+  if (!audio || muted) return;
+  const o = audio.createOscillator(), g = audio.createGain();
+  o.type = type; o.frequency.value = freq;
+  g.gain.setValueAtTime(vol, audio.currentTime);
+  g.gain.exponentialRampToValueAtTime(0.0001, audio.currentTime + dur);
+  o.connect(g).connect(audio.destination);
+  o.start(); o.stop(audio.currentTime + dur);
+}
+function unlockAudio() {
+  if (!audio) { try { audio = new (window.AudioContext || window.webkitAudioContext)(); } catch (e) { audio = null; } }
+  if (audio && audio.state === "suspended") audio.resume();
+}
+const muteBtn = document.getElementById("mute");
+muteBtn.addEventListener("pointerdown", (e) => {
+  e.stopPropagation();
+  muted = !muted;
+  muteBtn.textContent = muted ? "🔇" : "🔊";
+  muteBtn.setAttribute("aria-label", muted ? "소리 켜기" : "소리 끄기");
+});
+
+/* ===== 입력 (키보드 + 터치/마우스) ===== */
+const keys = new Set();
+const pointer = { down: false, x: 0, y: 0 };
+window.addEventListener("keydown", (e) => {
+  if (["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", " ", "Space"].includes(e.key)) e.preventDefault();
+  if (!keys.has(e.key)) onPress(e.key);
+  keys.add(e.key);
+});
+window.addEventListener("keyup", (e) => keys.delete(e.key));
+canvas.addEventListener("pointerdown", (e) => {
+  if (pressButtonAt(e)) return; // 화면 버튼(부품 상자)을 누른 거면 버튼만 처리해요
+  pointer.down = true; pointer.x = e.clientX; pointer.y = e.clientY;
+  onPress("pointer");
+});
+canvas.addEventListener("pointermove", (e) => { pointer.x = e.clientX; pointer.y = e.clientY; });
+window.addEventListener("pointerup", (e) => { releaseButton(e); pointer.down = false; });
+window.addEventListener("pointercancel", (e) => { releaseButton(e); pointer.down = false; });
+
+/* ===== 부품 상자 (검증된 공통 부품. 필요한 것만 쓰고, 안 쓰는 건 지워도 돼요) =====
+   - 화면 버튼:   addButton("jump", "점프", (W, H) => ({ x: W - 90, y: H - 90, w: 72, h: 72 }));
+                  buttonDown("jump") → 누르고 있는 동안 true. 누른 순간에는 onPress("btn:jump")가 불려요.
+                  버튼 위치는 함수라서 화면 크기가 바뀌면 다시 계산돼요. 크기는 최소 48px로 맞춰져요.
+   - 파티클:      burst(x, y, "#f59e0b", 12)   (전체 최대 MAX_PARTICLES개, 넘으면 오래된 것부터 재사용)
+   - 점수 팝업:   popup(x, y, "+1", "#fff")     (최대 MAX_POPUPS개)
+   - 화면 흔들림: shake(6, 0.15)               (세기 px, 시간 초)
+   - 시작/끝 화면: drawTitle(제목, 조작법 한 줄), drawOver(score, best)
+   update에서 updateFx(dt), draw 시작에 beginShake(), 끝에 endShake() → drawFx() → drawButtons() 순서로 불러요. */
+const buttons = [];
+function addButton(id, label, layout) { buttons.push({ id, label, layout, down: false, pid: null }); }
+function buttonRect(b) {
+  const r = b.layout(W, H);
+  const w = Math.max(48, r.w), h = Math.max(48, r.h);
+  return { x: r.x - (w - r.w) / 2, y: r.y - (h - r.h) / 2, w, h };
+}
+function buttonDown(id) { for (const b of buttons) if (b.id === id) return b.down; return false; }
+function pressButtonAt(e) {
+  if (state !== "play") return false; // 시작·끝 화면에서는 아무 데나 탭하면 시작해요
+  for (const b of buttons) {
+    const r = buttonRect(b);
+    if (e.clientX >= r.x && e.clientX <= r.x + r.w && e.clientY >= r.y && e.clientY <= r.y + r.h) {
+      b.down = true; b.pid = e.pointerId;
+      onPress("btn:" + b.id);
+      return true;
+    }
+  }
+  return false;
+}
+function releaseButton(e) { for (const b of buttons) if (b.pid === e.pointerId) { b.down = false; b.pid = null; } }
+function drawButtons() {
+  if (state !== "play") return;
+  for (const b of buttons) {
+    const r = buttonRect(b);
+    ctx.fillStyle = b.down ? "rgba(255,255,255,.35)" : "rgba(255,255,255,.16)";
+    ctx.beginPath(); if (ctx.roundRect) ctx.roundRect(r.x, r.y, r.w, r.h, 14); else ctx.rect(r.x, r.y, r.w, r.h); ctx.fill();
+    text(b.label, r.x + r.w / 2, r.y + r.h / 2, 16, "center", "bold");
+  }
+}
+
+const MAX_PARTICLES = 120, MAX_POPUPS = 12;
+const particles = []; let particleNext = 0; // 미리 만든 객체를 돌려 써요 (매 프레임 새로 만들지 않아요)
+const popups = []; let popupNext = 0;
+for (let i = 0; i < MAX_PARTICLES; i++) particles.push({ x: 0, y: 0, vx: 0, vy: 0, life: 0, max: 1, color: "#fff", size: 3 });
+for (let i = 0; i < MAX_POPUPS; i++) popups.push({ x: 0, y: 0, life: 0, text: "", color: "#fff" });
+function burst(x, y, color = "#fff", n = 10, speed = 180) {
+  for (let i = 0; i < n; i++) {
+    const p = particles[particleNext]; particleNext = (particleNext + 1) % MAX_PARTICLES;
+    const a = Math.random() * Math.PI * 2, v = speed * (0.4 + Math.random() * 0.6);
+    p.x = x; p.y = y; p.vx = Math.cos(a) * v; p.vy = Math.sin(a) * v;
+    p.max = p.life = 0.35 + Math.random() * 0.3; p.color = color; p.size = 2 + Math.random() * 3;
+  }
+}
+function popup(x, y, s, color = "#fff") {
+  const p = popups[popupNext]; popupNext = (popupNext + 1) % MAX_POPUPS;
+  p.x = x; p.y = y; p.life = 0.7; p.text = s; p.color = color;
+}
+let shakeTime = 0, shakePower = 0;
+function shake(power = 6, time = 0.15) { shakePower = Math.max(shakePower, power); shakeTime = Math.max(shakeTime, time); }
+function updateFx(dt) {
+  for (const p of particles) if (p.life > 0) { p.life -= dt; p.x += p.vx * dt; p.y += p.vy * dt; p.vy += 400 * dt; }
+  for (const p of popups) if (p.life > 0) { p.life -= dt; p.y -= 50 * dt; }
+  if (shakeTime > 0) { shakeTime -= dt; if (shakeTime <= 0) shakePower = 0; }
+}
+function beginShake() {
+  ctx.save();
+  if (director.zoomT > 0) { // zoomPunch(): 화면 가운데를 기준으로 살짝 확대했다가 돌아와요
+    const z = 1 + (director.zoom - 1) * ease.outCubic(director.zoomT / director.zoomMax);
+    ctx.translate(W / 2, H / 2); ctx.scale(z, z); ctx.translate(-W / 2, -H / 2);
+  }
+  if (shakeTime > 0) ctx.translate((Math.random() - 0.5) * 2 * shakePower, (Math.random() - 0.5) * 2 * shakePower);
+}
+function endShake() { ctx.restore(); }
+function drawFx() {
+  for (const p of particles) if (p.life > 0) {
+    ctx.globalAlpha = Math.max(0, p.life / p.max); ctx.fillStyle = p.color;
+    ctx.fillRect(p.x - p.size / 2, p.y - p.size / 2, p.size, p.size);
+  }
+  ctx.globalAlpha = 1;
+  for (const p of popups) if (p.life > 0) {
+    ctx.globalAlpha = Math.min(1, p.life / 0.3);
+    textOutline(p.text, p.x, p.y, 18, p.color, "#2b1c14");
+  }
+  ctx.globalAlpha = 1;
+}
+function clearFx() {
+  for (const p of particles) p.life = 0;
+  for (const p of popups) p.life = 0;
+  shakeTime = 0; shakePower = 0;
+  for (const b of buttons) { b.down = false; b.pid = null; }
+}
+// 화면이 좁으면 글자를 줄이되 14px 밑으로는 안 내려가요
+function fitSize(size) { return Math.max(14, Math.round(size * Math.min(1, W / 420))); }
+// 제목이 카드보다 길면 글자를 줄여요 (16px까지). 그래도 길면 제목을 짧게 하거나 두 줄로 나눠요.
+function fitTitle(s, size, maxW) {
+  ctx.font = `bold ${size}px ${FONT}`;
+  while (size > 16 && ctx.measureText(s).width > maxW) { size -= 2; ctx.font = `bold ${size}px ${FONT}`; }
+  return size;
+}
+// 시작 화면 카드. 뒤에 움직이는 장면(배경·캐릭터)을 먼저 그리고 이걸 위에 올려요. y는 카드 가운데 높이(기본 화면 가운데).
+function drawTitle(title, howto, y = H / 2) {
+  const w = Math.min(W - 32, 440), h = fitSize(170), x = (W - w) / 2, top = y - h / 2;
+  panel(x, top, w, h, "#fffaf0");
+  textOutline(title, W / 2, top + h * 0.27, fitTitle(title, fitSize(34), w - 32), "#ff6f91", "#ffffff");
+  text(howto, W / 2, top + h * 0.56, fitSize(16), "center", "normal", "#3b3b46");
+  const blink = 0.65 + 0.35 * Math.sin(performance.now() / 260);
+  ctx.globalAlpha = blink;
+  text("탭하거나 스페이스를 눌러 시작", W / 2, top + h * 0.8, fitSize(16), "center", "bold", "#e07b00");
+  ctx.globalAlpha = 1;
+}
+// 결과 화면 카드. lines에 이번 판 기록 2~3줄(예: "도달 스테이지 3", "최고 콤보 27")을 넣어요.
+function drawOver(score, best, lines = [], title = "게임 끝") {
+  ctx.fillStyle = "rgba(10,10,20,.45)"; ctx.fillRect(0, 0, W, H);
+  const lh = fitSize(24), w = Math.min(W - 32, 420), h = fitSize(150) + lines.length * lh, x = (W - w) / 2, top = (H - h) / 2;
+  panel(x, top, w, h, "#fffaf0");
+  textOutline(title, W / 2, top + fitSize(34), fitTitle(title, fitSize(30), w - 32), "#ff6f91", "#ffffff");
+  text(`점수 ${score} · 최고 ${best}`, W / 2, top + fitSize(72), fitSize(20), "center", "bold", "#2b2b33");
+  for (let i = 0; i < lines.length; i++) text(lines[i], W / 2, top + fitSize(100) + i * lh, fitSize(15), "center", "normal", "#5b5b66");
+  text("탭하거나 스페이스를 눌러 다시 하기", W / 2, top + h - fitSize(24), fitSize(16), "center", "bold", "#e07b00");
+}
+
+/* ===== 그림·연출·소리 도구 (대작 기준. games/README.md "대작 기준"을 채울 때 써요) =====
+   색      shade("#ff8fb1", -0.3) 30% 어둡게 / shade(c, 0.3) 30% 밝게,  mix("#ff0000", "#0000ff", 0.5)
+   배경    sky(["#8fd3ff", "#e8f7ff"])                위→아래 그라데이션 (색·높이가 같으면 다시 안 만들어요)
+           clouds(scrollX * 0.15, 4)                  구름 (먼 겹일수록 scrollX에 작은 수를 곱해요 → 패럴랙스)
+           hills(scrollX * 0.3, H * 0.75, 50, "#9be38a", 1)   언덕 실루엣 (seed를 바꾸면 모양이 달라져요)
+   모양    blob(x, y, rx, ry, "#ff8fb1", { rot, outline, highlight })   그늘·하이라이트·외곽선이 있는 둥근 몸
+           rrect(x, y, w, h, r, "#ffd84d", { outline })                윗면 밝게·아랫면 어둡게·외곽선 있는 상자
+           groundShadow(x, footY, w)  발밑 그림자      eyes(x, y, size, lookX, lookY, blink)  눈 두 개
+           panel(x, y, w, h, fill)    그림자 있는 카드  textOutline(s, x, y, size, color, outline)  테두리 글자
+   움직임  const sq = squash();  sq.kick(0.3) 늘어남 / sq.kick(-0.3) 눌림 → update에서 sq.update(dt)
+           그릴 때 beginSquash(x, footY, sq); ...그리기...; ctx.restore();
+           ease.outCubic(t) ease.outBack(t) ease.inOut(t), lerp(a, b, t), clamp(v, a, b), frameAt(t, fps, n)
+   연출    hitStop(0.06) 순간 멈춤, flash("#fff", 0.15) 화면 번쩍, zoomPunch(1.06, 0.2) 살짝 확대,
+           banner("2스테이지", "바람이 불어요!", 1.8) 스테이지 안내 띠
+           update 맨 앞에서 const gdt = updateDirector(dt); → 게임 움직임은 gdt로 (멈춤 중엔 0)
+           draw에서 drawFx() 다음에 drawDirector()
+   소리    sfx.jump() sfx.coin() sfx.hit() sfx.clear() sfx.whoosh() sfx.click()
+           tone(주파수, 길이, "square"|"triangle"|"sine"|"sawtooth", 크기, 끝주파수, 몇초뒤) / noise(길이, 크기, 몇초뒤, 고역필터)
+           music.start(SONG) / music.stop()  — SONG은 아래 예시처럼 16칸 반복 곡 (숫자는 음 번호, 60 = 가운데 도, 0은 쉼)
+   그리는 순서: sky → clouds·hills(먼 것부터) → 게임 → drawFx → drawDirector → 점수판(HUD) → drawButtons */
+const FONT = '-apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "Malgun Gothic", sans-serif';
+const TAU = Math.PI * 2;
+const lerp = (a, b, t) => a + (b - a) * t;
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+const ease = {
+  outCubic: (t) => 1 - Math.pow(1 - t, 3),
+  inOut: (t) => (t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2),
+  outBack: (t) => 1 + 2.70158 * Math.pow(t - 1, 3) + 1.70158 * Math.pow(t - 1, 2),
+};
+function frameAt(t, fps, n) { return Math.floor(t * fps) % n; }
+
+function hexToRgb(c) {
+  const n = parseInt(c.slice(1), 16);
+  return c.length === 4 ? [((n >> 8) & 15) * 17, ((n >> 4) & 15) * 17, (n & 15) * 17] : [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+}
+function rgbToHex(r, g, b) { return "#" + ((1 << 24) | (r << 16) | (g << 8) | b).toString(16).slice(1); }
+const shadeCache = new Map();
+function shade(c, amt) {
+  const k = c + amt;
+  let v = shadeCache.get(k);
+  if (v) return v;
+  const [r, g, b] = hexToRgb(c);
+  const f = (x) => clamp(Math.round(amt < 0 ? x * (1 + amt) : x + (255 - x) * amt), 0, 255);
+  v = rgbToHex(f(r), f(g), f(b));
+  shadeCache.set(k, v);
+  return v;
+}
+function mix(a, b, t) {
+  const A = hexToRgb(a), B = hexToRgb(b);
+  return rgbToHex(Math.round(lerp(A[0], B[0], t)), Math.round(lerp(A[1], B[1], t)), Math.round(lerp(A[2], B[2], t)));
+}
+
+let skyKey = "", skyGrad = null;
+function sky(colors) {
+  const key = colors.join() + H;
+  if (key !== skyKey) {
+    skyGrad = ctx.createLinearGradient(0, 0, 0, H);
+    for (let i = 0; i < colors.length; i++) skyGrad.addColorStop(i / Math.max(1, colors.length - 1), colors[i]);
+    skyKey = key;
+  }
+  ctx.fillStyle = skyGrad; ctx.fillRect(0, 0, W, H);
+}
+function circ(x, y, r) { ctx.moveTo(x + r, y); ctx.arc(x, y, r, 0, TAU); }
+function clouds(offset, count = 4, color = "#ffffff", yTop = 0.08, yBottom = 0.38) {
+  const span = W + 240;
+  ctx.fillStyle = color; ctx.globalAlpha = 0.85;
+  ctx.beginPath();
+  for (let i = 0; i < count; i++) {
+    const sx = ((i * 397 + 113) % 1000) / 1000, sy = ((i * 211 + 59) % 1000) / 1000, s = 0.7 + sy * 0.6;
+    const x = (((sx * span - offset) % span) + span) % span - 120, y = H * lerp(yTop, yBottom, sy);
+    circ(x, y, 22 * s); circ(x + 26 * s, y - 10 * s, 27 * s); circ(x + 54 * s, y, 21 * s); circ(x + 27 * s, y + 6 * s, 20 * s);
+  }
+  ctx.fill(); ctx.globalAlpha = 1;
+}
+function hills(offset, baseY, amp, color, seed = 1) {
+  ctx.fillStyle = color;
+  ctx.beginPath(); ctx.moveTo(0, H);
+  for (let x = 0; x <= W + 16; x += 16) {
+    const t = (x + offset) * 0.004;
+    ctx.lineTo(x, baseY - amp * (0.55 + 0.3 * Math.sin(t * 1.3 + seed) + 0.15 * Math.sin(t * 3.1 + seed * 2.7)));
+  }
+  ctx.lineTo(W + 16, H); ctx.closePath(); ctx.fill();
+}
+function blob(x, y, rx, ry, fill, o = {}) {
+  const lw = o.outline === undefined ? Math.max(2, Math.min(rx, ry) * 0.12) : o.outline;
+  ctx.save(); ctx.translate(x, y); if (o.rot) ctx.rotate(o.rot);
+  ctx.beginPath(); ctx.ellipse(0, 0, rx, ry, 0, 0, TAU);
+  ctx.fillStyle = shade(fill, -0.22); ctx.fill();
+  ctx.save(); ctx.clip();
+  ctx.beginPath(); ctx.ellipse(-rx * 0.08, -ry * 0.14, rx, ry, 0, 0, TAU); ctx.fillStyle = fill; ctx.fill();
+  ctx.restore();
+  if (o.highlight !== false) {
+    ctx.globalAlpha = 0.6; ctx.fillStyle = "#ffffff";
+    ctx.beginPath(); ctx.ellipse(-rx * 0.38, -ry * 0.48, rx * 0.22, ry * 0.13, -0.6, 0, TAU); ctx.fill();
+    ctx.globalAlpha = 1;
+  }
+  if (lw > 0) {
+    ctx.beginPath(); ctx.ellipse(0, 0, rx, ry, 0, 0, TAU);
+    ctx.lineWidth = lw; ctx.strokeStyle = o.line || shade(fill, -0.5); ctx.stroke();
+  }
+  ctx.restore();
+}
+function rrectPath(x, y, w, h, r) { ctx.beginPath(); if (ctx.roundRect) ctx.roundRect(x, y, w, h, r); else ctx.rect(x, y, w, h); }
+function rrect(x, y, w, h, r, fill, o = {}) {
+  rrectPath(x, y, w, h, r); ctx.fillStyle = fill; ctx.fill();
+  ctx.save(); ctx.clip();
+  ctx.fillStyle = shade(fill, -0.18); ctx.fillRect(x, y + h * 0.8, w, h * 0.2);
+  ctx.fillStyle = shade(fill, 0.25); ctx.fillRect(x, y, w, Math.max(2, h * 0.1));
+  ctx.restore();
+  const lw = o.outline === undefined ? 2.5 : o.outline;
+  if (lw > 0) { rrectPath(x, y, w, h, r); ctx.lineWidth = lw; ctx.strokeStyle = o.line || shade(fill, -0.5); ctx.stroke(); }
+}
+function groundShadow(x, y, w, alpha = 0.22) {
+  ctx.globalAlpha = alpha; ctx.fillStyle = "#000000";
+  ctx.beginPath(); ctx.ellipse(x, y, w / 2, w * 0.14, 0, 0, TAU); ctx.fill();
+  ctx.globalAlpha = 1;
+}
+function eyes(x, y, size, lookX = 0, lookY = 0, blink = 0, gap = size * 1.1) {
+  for (let i = 0; i < 2; i++) {
+    const ex = x + (i ? 1 : -1) * gap / 2;
+    if (blink > 0.5) {
+      ctx.strokeStyle = "#2b2b33"; ctx.lineWidth = Math.max(2, size * 0.18); ctx.lineCap = "round";
+      ctx.beginPath(); ctx.moveTo(ex - size * 0.35, y); ctx.lineTo(ex + size * 0.35, y); ctx.stroke();
+      continue;
+    }
+    const px = ex + lookX * size * 0.15, py = y + lookY * size * 0.15;
+    ctx.fillStyle = "#ffffff"; ctx.beginPath(); ctx.ellipse(ex, y, size * 0.42, size * 0.5, 0, 0, TAU); ctx.fill();
+    ctx.fillStyle = "#2b2b33"; ctx.beginPath(); ctx.arc(px, py, size * 0.26, 0, TAU); ctx.fill();
+    ctx.fillStyle = "#ffffff"; ctx.beginPath(); ctx.arc(px - size * 0.08, py - size * 0.1, size * 0.08, 0, TAU); ctx.fill();
+  }
+}
+function panel(x, y, w, h, fill = "#ffffff", o = {}) {
+  ctx.globalAlpha = 0.25; ctx.fillStyle = "#000000"; rrectPath(x + 4, y + 6, w, h, 18); ctx.fill(); ctx.globalAlpha = 1;
+  rrectPath(x, y, w, h, 18); ctx.fillStyle = fill; ctx.fill();
+  ctx.lineWidth = 3; ctx.strokeStyle = o.line || shade(fill, -0.35); ctx.stroke();
+}
+function textOutline(s, x, y, size, color = "#ffffff", outline = "#1b1b1f", align = "center") {
+  ctx.textAlign = align; ctx.textBaseline = "middle"; ctx.font = `bold ${size}px ${FONT}`;
+  ctx.lineJoin = "round"; ctx.lineWidth = Math.max(3, size * 0.2); ctx.strokeStyle = outline; ctx.strokeText(s, x, y);
+  ctx.fillStyle = color; ctx.fillText(s, x, y);
+}
+function squash() {
+  return {
+    v: 0, vel: 0,
+    kick(a) { this.v = clamp(a, -0.6, 0.6); this.vel = 0; },
+    update(dt) { this.vel += (-300 * this.v - 12 * this.vel) * dt; this.v = clamp(this.v + this.vel * dt, -0.6, 0.6); },
+  };
+}
+// 발끝(footY)을 기준으로 늘어나고 눌려요. 다 그린 뒤 ctx.restore()를 불러요.
+function beginSquash(x, footY, sq) {
+  ctx.save(); ctx.translate(x, footY); ctx.scale(1 - sq.v * 0.6, 1 + sq.v); ctx.translate(-x, -footY);
+}
+
+const director = { stop: 0, flashT: 0, flashMax: 1, flashColor: "#ffffff", zoom: 1, zoomT: 0, zoomMax: 1, bannerT: 0, bannerMax: 1, bannerTitle: "", bannerSub: "" };
+function hitStop(t = 0.06) { director.stop = Math.max(director.stop, t); }
+function flash(color = "#ffffff", t = 0.15) { director.flashColor = color; director.flashT = director.flashMax = t; }
+function zoomPunch(z = 1.06, t = 0.2) { director.zoom = z; director.zoomT = director.zoomMax = t; }
+function banner(title, sub = "", t = 1.8) { director.bannerTitle = title; director.bannerSub = sub; director.bannerT = director.bannerMax = t; }
+function updateDirector(dt) {
+  if (director.flashT > 0) director.flashT -= dt;
+  if (director.zoomT > 0) director.zoomT -= dt;
+  if (director.bannerT > 0) director.bannerT -= dt;
+  if (director.stop > 0) { director.stop -= dt; return 0; }
+  return dt;
+}
+function clearDirector() { director.stop = director.flashT = director.zoomT = director.bannerT = 0; }
+function drawDirector() {
+  if (director.flashT > 0) {
+    ctx.globalAlpha = 0.6 * Math.max(0, director.flashT / director.flashMax);
+    ctx.fillStyle = director.flashColor; ctx.fillRect(0, 0, W, H); ctx.globalAlpha = 1;
+  }
+  if (director.bannerT > 0) {
+    const p = 1 - director.bannerT / director.bannerMax, inT = Math.min(1, p / 0.18), outT = Math.min(1, (1 - p) / 0.18);
+    const h = director.bannerSub ? fitSize(84) : fitSize(56), y = Math.max(H * 0.3, 80 + h / 2), off = (1 - ease.outCubic(inT)) * W * 0.3; // 위쪽 70px 점수판은 가리지 않아요
+    ctx.globalAlpha = Math.max(0, Math.min(inT, outT));
+    ctx.fillStyle = "rgba(20,20,32,.72)"; ctx.fillRect(0, y - h / 2, W, h);
+    textOutline(director.bannerTitle, W / 2 + off, director.bannerSub ? y - h * 0.18 : y, fitSize(30), "#ffffff", "#1b1b1f");
+    if (director.bannerSub) text(director.bannerSub, W / 2 + off, y + h * 0.24, fitSize(16), "center", "bold", "#ffe08a");
+    ctx.globalAlpha = 1;
+  }
+}
+
+function tone(freq, dur = 0.1, type = "square", vol = 0.08, slideTo = 0, when = 0) {
+  if (!audio || muted) return;
+  const t = audio.currentTime + when, o = audio.createOscillator(), g = audio.createGain();
+  o.type = type; o.frequency.setValueAtTime(freq, t);
+  if (slideTo) o.frequency.exponentialRampToValueAtTime(slideTo, t + dur);
+  g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(vol, t + 0.01); g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+  o.connect(g).connect(audio.destination); o.start(t); o.stop(t + dur + 0.02);
+}
+let noiseBuf = null;
+function noise(dur = 0.15, vol = 0.1, when = 0, highpass = 800) {
+  if (!audio || muted) return;
+  if (!noiseBuf) {
+    noiseBuf = audio.createBuffer(1, Math.floor(audio.sampleRate * 0.5), audio.sampleRate);
+    const d = noiseBuf.getChannelData(0);
+    for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+  }
+  const t = audio.currentTime + when, s = audio.createBufferSource(), f = audio.createBiquadFilter(), g = audio.createGain();
+  s.buffer = noiseBuf; f.type = "highpass"; f.frequency.value = highpass;
+  g.gain.setValueAtTime(vol, t); g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+  s.connect(f).connect(g).connect(audio.destination); s.start(t); s.stop(t + dur);
+}
+// 효과음 8가지: 물 뿌리기, 꽃 피기(콤보가 쌓일수록 음이 올라가요), 무지개(콤보 10), 시듦, 달팽이 굴림, 보스 맞힘, 클리어, 고르기·뽑기
+const BLOOM_SCALE = [0, 2, 4, 7, 9, 12, 14, 16, 19, 21];
+const sfx = {
+  spray: () => { noise(0.13, 0.028, 0, 2600); tone(520 + Math.random() * 260, 0.06, "sine", 0.012, 900); },
+  bloom: (c = 1) => {
+    const f = midi(72 + BLOOM_SCALE[(c - 1) % 10]);
+    tone(f, 0.16, "triangle", 0.08); tone(f * 1.5, 0.2, "triangle", 0.05, 0, 0.06); tone(f * 2, 0.3, "sine", 0.04, 0, 0.12);
+  },
+  rainbow: () => { for (let i = 0; i < 8; i++) tone(midi(72 + BLOOM_SCALE[i]), 0.2, "triangle", 0.06, 0, i * 0.05); noise(0.5, 0.03, 0.1, 6000); },
+  wilt: () => { tone(392, 0.2, "triangle", 0.08, 330); tone(311, 0.24, "triangle", 0.08, 247, 0.18); tone(233, 0.45, "triangle", 0.08, 110, 0.4); },
+  snail: () => { for (let i = 0; i < 5; i++) tone(700 - i * 90, 0.07, "sine", 0.07, 420 - i * 50, i * 0.07); },
+  boss: (big = 1) => { tone(150 * big, 0.35, "sawtooth", 0.07, 48); noise(0.4, 0.09, 0, 3000); tone(75, 0.4, "triangle", 0.1, 40, 0.05); },
+  clear: () => {
+    const n = [72, 76, 79, 84, 79, 84];
+    for (let i = 0; i < 6; i++) { const d = i < 4 ? i * 0.1 : 0.3 + (i - 3) * 0.16; tone(midi(n[i]), i === 5 ? 0.7 : 0.18, "triangle", 0.08, 0, d); tone(midi(n[i] - 8), i === 5 ? 0.7 : 0.18, "square", 0.02, 0, d); }
+  },
+  pick: (up = true) => { tone(up ? 587 : 330, 0.07, "square", 0.04); tone(up ? 880 : 247, 0.12, "square", 0.04, 0, 0.06); },
+};
+function drumHit(k, when) { // 1 쿵 · 2 칫 · 3 탁 · 4 쿵+칫 · 6 낮은 북 · 7 높은 북
+  if (k === 1 || k === 4) tone(135, 0.13, "sine", 0.13, 48, when);
+  if (k === 2 || k === 4) noise(0.035, 0.022, when, 7000);
+  if (k === 3) { noise(0.09, 0.05, when, 1800); tone(210, 0.07, "triangle", 0.05, 130, when); }
+  if (k === 6) tone(118, 0.2, "sine", 0.15, 58, when);
+  if (k === 7) tone(190, 0.15, "sine", 0.12, 95, when);
+}
+function midi(n) { return 440 * Math.pow(2, (n - 69) / 12); }
+// 반복 곡: 박자마다 조금 앞서 음을 예약해요. 탭을 바꿨다 돌아오면 밀린 박자는 건너뛰어요.
+const music = {
+  on: false, song: null, step: 0, next: 0,
+  start(song) { this.song = song; this.on = true; this.step = 0; this.next = 0; },
+  stop() { this.on = false; },
+  update() {
+    if (!audio) return;
+    if (!this.on || muted || this.next < audio.currentTime) { this.next = audio.currentTime + 0.05; if (!this.on || muted) return; }
+    const sp = 60 / this.song.bpm / 4; // 한 칸 = 16분음표
+    while (this.next < audio.currentTime + 0.12) {
+      const i = this.step % this.song.steps, s = this.song, when = this.next - audio.currentTime + (i % 2 ? (s.swing || 0) * sp : 0);
+      if (s.bass && s.bass[i]) tone(midi(s.bass[i]), sp * (s.bassLen || 1.8), s.bassType || "triangle", s.bassVol || 0.06, 0, when);
+      if (s.lead && s.lead[i]) tone(midi(s.lead[i]), sp * (s.leadLen || 0.9), s.type || "square", s.leadVol || 0.022, 0, when);
+      if (s.harm && s.harm[i]) tone(midi(s.harm[i]), sp * 0.8, "triangle", 0.022, 0, when);
+      if (s.drum && s.drum[i]) drumHit(s.drum[i], when);
+      this.step++; this.next += sp;
+    }
+  },
+};
+
+/* ===== 게임 상태 ===== */
+let state = "title"; // title | play | over
+let score = 0, best = 0; // 최고 점수는 변수에만 저장해요 (브라우저 저장소는 사이트 iframe에서 못 써요)
+
+// ---- 여기부터 게임마다 바꾸는 부분 ----
+const PAL = { sky: "#5ec8f2", green: "#7ed957", yellow: "#ffd23f", pink: "#ff7a9c", soil: "#8a5a3b", cream: "#fff8e7" };
+const COL = { // 팔레트 여섯 색을 섞거나 shade로 만든 색
+  purple: mix(PAL.sky, PAL.pink, 0.55), gray: mix(PAL.sky, PAL.soil, 0.5), orange: mix(PAL.yellow, PAL.pink, 0.5),
+  ink: shade(PAL.soil, -0.72), dry: mix(PAL.soil, PAL.cream, 0.22), water: shade(PAL.sky, 0.35),
+  seal: mix(mix(PAL.sky, PAL.cream, 0.5), mix(PAL.sky, PAL.soil, 0.5), 0.3), red: shade(PAL.pink, -0.18),
+};
+const PETALS = [PAL.pink, PAL.yellow, PAL.sky, COL.orange, shade(PAL.pink, 0.45), COL.purple];
+const RAINBOW = [PAL.pink, COL.orange, PAL.yellow, PAL.green, PAL.sky, COL.purple];
+
+/* ---- 곡 3개. 한 칸 = 8분음표, 8마디 = 64칸. 멜로디·베이스·화음·드럼을 곡마다 따로 썼어요 ---- */
+const N = (s) => s.trim().split(/\s+/).map((v) => (v === "-" ? 0 : +v));
+const SONG_SPRING = { // 봄 화단: 다장조, 통통 튀는 피아노
+  bpm: 64, steps: 64, type: "triangle", leadVol: 0.062, leadLen: 1.2, bassLen: 1.1,
+  lead: N(`76 - 79 76 72 - 74 76   74 - 71 74 79 - - 77   76 - 72 76 81 - 79 76   77 76 74 72 74 - - -
+           76 - 79 76 84 - 79 76   74 76 77 79 74 - 71 -  69 72 77 76 74 71 74 77  76 74 72 - 72 - - 67`),
+  bass: N(`48 - 55 - 52 - 55 -     43 - 50 - 47 - 50 -    45 - 52 - 48 - 52 -      41 - 48 - 45 - 48 -
+           48 - 55 - 52 - 55 -     43 - 50 - 47 - 50 -    41 - 48 - 43 - 50 -      48 - 55 - 48 43 45 47`),
+  harm: N(`- 64 - 67 - 64 - 67     - 62 - 67 - 62 - 67    - 60 - 64 - 60 - 64      - 60 - 65 - 60 - 65
+           - 64 - 67 - 64 - 67     - 62 - 67 - 62 - 67    - 60 - 65 - 62 - 67      - 64 - 67 - 64 - -`),
+  drum: N(`4 2 3 2 1 4 3 2         4 2 3 2 1 4 3 2        4 2 3 2 1 4 3 2          4 2 3 2 1 1 3 3
+           4 2 3 2 1 4 3 2         4 2 3 2 1 4 3 2        4 2 3 2 4 2 3 2          4 2 3 - 3 3 7 6`),
+};
+const SONG_NOON = { // 한낮·달팽이: 바장조, 느긋하게 걷는 스윙 베이스
+  bpm: 47, steps: 64, type: "square", leadVol: 0.024, leadLen: 1.5, swing: 0.32, bassLen: 1.9, bassVol: 0.085,
+  lead: N(`69 - - 72 - 77 - 76     74 - - 72 - 69 66 -    67 - 70 - 74 - - 72      70 - 67 - 64 - - -
+           - 65 69 72 - 77 - 79    81 - 77 - 74 - 70 -    70 74 - 72 70 - 67 64    65 - - - - 60 62 64`),
+  bass: N(`41 - 45 - 48 - 50 -     38 - 42 - 45 - 48 -    43 - 46 - 50 - 46 -      48 - 46 - 43 - 40 -
+           41 - 45 - 48 - 45 -     46 - 50 - 53 - 50 -    43 - 46 - 48 - 40 -      41 - 48 - 41 - 43 40`),
+  harm: N(`- - 60 - - - 60 -       - - 60 - - - 57 -      - - 58 - - - 62 -        - - 58 - - - 58 -
+           - - 60 - - - 60 -       - - 62 - - - 65 -      - - 62 - - - 58 -        - - 57 - 60 - - -`),
+  drum: N(`2 - 3 2 2 - 3 2         2 - 3 2 2 - 3 2        2 - 3 2 2 - 3 2          2 - 3 2 1 - 3 3
+           2 - 3 2 2 - 3 2         2 - 3 2 2 - 3 2        2 - 3 2 2 - 3 2          1 - 3 2 1 2 3 3`),
+};
+const SONG_BOSS = { // 보스: 라단조, 빠른 북 장단
+  bpm: 78, steps: 64, type: "sawtooth", leadVol: 0.026, leadLen: 0.85, bassType: "sawtooth", bassVol: 0.034, bassLen: 0.7,
+  lead: N(`74 - - 77 76 - 74 -     73 - - 76 74 - 69 -    70 - 74 - 77 - 79 77     76 - 73 - 69 - - -
+           81 - 80 81 77 - 74 -    79 - 77 79 74 - 70 -   73 74 76 77 79 77 76 73  74 - 62 - 74 - - -`),
+  bass: N(`50 50 62 50 53 50 57 56 49 49 61 49 52 49 57 55 46 46 58 46 50 46 53 50 45 45 57 45 49 45 52 49
+           50 50 62 50 53 50 57 56 43 43 55 43 46 43 50 46 45 45 57 45 49 45 52 49 50 50 62 50 50 57 53 49`),
+  harm: N(`- - 65 - - - 65 -       - - 64 - - - 64 -      - - 62 - - - 65 -        - - 61 - - - 64 -
+           - - 65 - - - 69 -       - - 62 - - - 67 -      - - 61 - - - 67 -        - 65 - 65 - - - -`),
+  drum: N(`4 6 6 3 6 6 3 7         4 6 6 3 6 6 3 7        4 6 6 3 6 6 3 7          4 6 7 6 3 3 7 7
+           4 6 6 3 6 6 3 7         4 6 6 3 6 6 3 7        1 3 1 3 1 3 3 3          4 - 3 - 7 7 6 6`),
+};
+
+/* ---- 스테이지·방해물·강화 ---- */
+const STAGES = [
+  { name: "봄 화단", sub: "목마른 꽃을 살려요", goal: 15, max: 4, dry: 0.038, song: SONG_SPRING,
+    sky: [shade(PAL.sky, 0.2), shade(PAL.sky, 0.6), PAL.cream], far: shade(PAL.green, 0.42), near: shade(PAL.green, 0.18), lawn: shade(PAL.green, -0.04) },
+  { name: "한낮 햇볕", sub: "햇볕 구역 꽃은 빨리 말라요", goal: 25, max: 5, dry: 0.036, song: SONG_NOON,
+    sky: [PAL.yellow, shade(PAL.yellow, 0.45), PAL.cream], far: mix(PAL.green, PAL.yellow, 0.62), near: mix(PAL.green, PAL.yellow, 0.38), lawn: mix(PAL.green, PAL.yellow, 0.22) },
+  { name: "달팽이 정원", sub: "물을 쏴서 달팽이를 쫓아요", goal: 20, max: 5, dry: 0.037, song: SONG_NOON,
+    sky: [shade(COL.purple, -0.42), shade(COL.purple, -0.08), shade(PAL.pink, 0.35)], far: shade(mix(PAL.green, COL.purple, 0.85), -0.38), near: shade(mix(PAL.green, COL.purple, 0.6), -0.2), lawn: shade(mix(PAL.green, COL.purple, 0.28), -0.16) },
+  { name: "끝없는 무지개 밭", sub: "방해물이 돌아가며 나와요", goal: 0, max: 6, dry: 0.042, song: SONG_SPRING,
+    sky: [shade(COL.purple, -0.3), mix(PAL.sky, PAL.pink, 0.3), shade(PAL.pink, 0.55), PAL.cream], far: mix(PAL.sky, PAL.green, 0.4), near: mix(PAL.green, PAL.sky, 0.2), lawn: shade(PAL.green, 0.05) },
+];
+for (const s of STAGES) { const c = s.sky[s.sky.length - 1]; s.sky.push(c, c); } // 하늘 색이 지평선 위에서 다 보이게 아래쪽은 같은 색으로 채워요
+const EVENTS = [
+  { k: "sun", name: "움직이는 햇볕", s: "햇볕", sub: "햇볕이 옆으로 옮겨 다녀요" },
+  { k: "wind", name: "바람", s: "바람", sub: "물이 휘어요. 동그라미를 보세요" },
+  { k: "snail", name: "달팽이 떼", s: "달팽이", sub: "물을 쏴서 쫓아요" },
+  { k: "weed", name: "잡초", s: "잡초", sub: "물 주면 자라요. 톡 누르면 뽑혀요" },
+  { k: "pot", name: "구멍 난 화분", s: "구멍 화분", sub: "물이 새서 절반만 들어가요" },
+];
+const UPS = [
+  { k: "tank", name: "큰 물탱크", a: "물이 35%", b: "더 들어가요", col: PAL.sky },
+  { k: "wide", name: "넓은 물줄기", a: "옆 꽃에도", b: "물이 튀어요", col: PAL.green },
+  { k: "fast", name: "빠른 충전", a: "물이 35%", b: "빨리 차요", col: PAL.yellow },
+  { k: "food", name: "꽃 비료", a: "꽃이 15%", b: "천천히 말라요", col: PAL.pink },
+];
+const GRACE = 30, SLOTS = 7, MAX_WILT = 3, BOSS_HP = 5, COOL_SEC = 3, COMBO_SEC = 7;
+const WATER_RATE = 0.74, TANK_USE = 0.25, TANK_FILL = 0.55, WET_SEC = 2; // 물을 맞은 꽃은 WET_SEC 동안 안 말라요
+const ROW = [0.5, 1, 0, 0.4, 0.05, 1, 0.45]; // 칸마다 깊이가 달라서 꽃끼리 겹치지 않아요 (0 먼 쪽, 1 가까운 쪽)
+const BOSS_SPOTS = [{ u: 1, v: 0.44, a: 0, b: 2 }, { u: 3, v: 0.9, a: 2, b: 4 }, { u: 5, v: 0.44, a: 4, b: 6 }];
+
+// 화면 배치: 세계 좌표 (u 0~6칸, v 깊이 0~1)를 화면 크기에 맞춰 옮겨요
+const L = { S: 1, w: 0, h: 0, low: false, hud: 84, x0: 0, colW: 0, yFar: 0, yNear: 0, horizon: 0, sx: 0, sy: 0 };
+function layout() {
+  if (L.w === W && L.h === H) return;
+  L.w = W; L.h = H; L.low = H < 400;
+  L.S = clamp(Math.min(W / 420, H / 560), 0.62, 1.35);
+  L.hud = L.low ? 50 : 84;
+  L.x0 = Math.max(30 * L.S, W * 0.085); L.colW = (W - L.x0 * 2) / 6;
+  L.yNear = H - Math.max(112 * L.S, H * 0.2);
+  L.yFar = Math.max(L.hud + 104 * L.S, H * 0.42);
+  L.horizon = L.yFar - 34 * L.S; L.sx = W / 2; L.sy = H - 12 * L.S;
+}
+const px = (u) => L.x0 + u * L.colW, py = (v) => lerp(L.yFar, L.yNear, v);
+const rnd = (a, b) => a + Math.random() * (b - a);
+
+// 물건은 미리 만들어 돌려 써요
+const flowers = [];
+for (let i = 0; i < SLOTS; i++) flowers.push({ i, st: "off", g: 0, t: 0, col: PAL.pink, dir: 1, leak: false, weed: 0, k: 1, hit: 0, wet: 0, eat: 0, pull: 0, held: false, sun: false, sq: squash() });
+const snails = [];
+for (let i = 0; i < 5; i++) snails.push({ st: "off", u: 0, v: 0, dir: 1, f: 0, hp: 0.35, t: 0, rot: 0, hop: 0 });
+const boss = { on: false, st: "hide", t: 0, hp: BOSS_HP, cool: 0, rise: 0, u: 3, v: 1, f: -1, pull: 0, hit: 0, spot: 1, dead: false };
+const sun = { on: false, u: 1.5, a: 0, t: 0 };
+const wind = { on: false, v: 0, to: 0, t: 0 };
+const drop = { st: "off", u: 0, v: 0, t: 0, next: 18 };
+const aim = { u: 3, x: 0, y: 0, lx: 0, ly: 0, bx: 0, by: 0, kind: "", i: -1, cost: 0, hold: 0 };
+const stream = { a: 0, b: 0, on: false, sfxT: 0, dropT: 0, tap: 0 };
+const tank = { v: 1, cap: 1, wait: 0, dry: false };
+const ups = { tank: 0, wide: 0, fast: 0, food: 0 };
+const seal = { side: 1, lean: 0, cheer: 0, sq: squash(), spray: false };
+const petals = []; let petalNext = 0;
+for (let i = 0; i < 54; i++) petals.push({ x: 0, y: 0, vx: 0, vy: 0, r: 0, vr: 0, life: 0, s: 1, col: PAL.pink });
+
+let stage = 0, cnt = 0, total = 0, wilted = 0, combo = 0, maxCombo = 0, comboT = 0, rainbowT = 0, runT = 0, T = 0;
+let phase = "play", phT = 0, spawnT = 0, snailT = 0, weedT = 0, fireT = 0, overLock = 0, record = false; // phase: play | clear | card | fail
+let evA = -1, evB = -1, evT = 0, evN = 0; // 4스테이지 방해물 순서
+const cards = [0, 1, 2]; let cardSel = 1, cardT = 0, cardLock = 0;
+let mode = "ptr", camX = 0, blinkT = 0;
+const finger = { id: -1, x: 0, y: 0, down: false };
+
+/* ---- 입력: 겨냥하는 손가락 하나만 따라가요 (다른 손가락이 떨어져도 물이 안 끊겨요) ---- */
+canvas.addEventListener("pointerdown", (e) => {
+  finger.id = e.pointerId; finger.x = e.clientX; finger.y = e.clientY; finger.down = phase === "play"; mode = "ptr";
+  try { canvas.setPointerCapture(e.pointerId); } catch (err) { /* 잡을 수 없는 포인터면 그냥 둬요 */ }
+});
+canvas.addEventListener("pointermove", (e) => {
+  if (finger.down ? e.pointerId !== finger.id : e.pointerType !== "mouse") return;
+  if (finger.down || Math.hypot(e.clientX - finger.x, e.clientY - finger.y) > 1) mode = "ptr";
+  finger.x = e.clientX; finger.y = e.clientY;
+});
+function fingerUp(e) { if (e.pointerId === finger.id) finger.down = false; }
+window.addEventListener("pointerup", fingerUp);
+window.addEventListener("pointercancel", fingerUp);
+window.addEventListener("blur", () => { keys.clear(); finger.down = false; });
+
+function onPress(key) {
+  unlockAudio();
+  if (state !== "play") { if (overLock > 0) return; mode = key === "pointer" ? "ptr" : "key"; return startGame(); }
+  if (phase === "card") return pressCard(key);
+  if (phase !== "play") return;
+  if (key === "pointer" || key === " ") {
+    if (key === "pointer") { mode = "ptr"; finger.x = pointer.x; finger.y = pointer.y; }
+    stream.tap = 0.32; // 톡 눌러도 물이 한 번은 제대로 나가요
+    resolveAim(); pullWeed();
+  }
+}
+
+/* ===== 판 진행 ===== */
+const has = (k) => (stage === 3 ? (evA >= 0 && EVENTS[evA].k === k) || (evB >= 0 && EVENTS[evB].k === k) : k === "pot" ? stage >= 1 : k === "sun" ? stage === 1 : k === "snail" ? stage === 2 : false);
+function liveCount() { let n = 0; for (const f of flowers) if (f.st === "live") n++; return n; }
+function footY(f) { return py(ROW[f.i]) - (f.leak ? 15 * L.S : 0); }
+function headY(f) { return footY(f) - 40 * L.S; }
+const popX = (x) => clamp(x, 52, W - 52);
+
+function clearField() {
+  for (const f of flowers) { f.st = "off"; f.weed = f.pull = f.eat = f.hit = 0; f.sun = false; }
+  for (const s of snails) s.st = "off";
+  boss.on = boss.dead = false; sun.on = false; sun.a = 0; wind.on = false; wind.v = wind.to = 0; drop.st = "off";
+  evA = evB = -1; evT = evN = 0;
+}
+function spawnFlower(i, g) {
+  const f = flowers[i];
+  f.st = "live"; f.g = g; f.t = 0; f.col = PETALS[Math.floor(Math.random() * PETALS.length)]; f.dir = Math.random() < 0.5 ? -1 : 1;
+  f.leak = has("pot") && Math.random() < (stage === 3 ? 0.6 : stage === 1 ? 0.34 : 0.22);
+  f.weed = f.hit = f.wet = f.eat = f.pull = 0; f.k = rnd(0.88, 1.12); f.held = false; f.sq.kick(0.5);
+}
+function spawnRandom() {
+  let n = 0, pick = -1;
+  for (const f of flowers) if (f.st === "off" && Math.random() * ++n < 1) pick = f.i;
+  if (pick >= 0) spawnFlower(pick, rnd(0.42, 0.56));
+}
+function goStage(n) {
+  stage = n; cnt = 0; phase = "play"; clearField();
+  spawnFlower(1, 0.6); spawnFlower(3, 0.5); spawnFlower(5, 0.55);
+  spawnT = 1.5; snailT = 3; weedT = 1.5; tank.v = tank.cap; tank.dry = false;
+  if (n === 1) { sun.on = true; sun.t = 0; sun.u = 1.5; }
+  if (n === 3) evT = 3.2;
+  if (music.song !== STAGES[n].song || !music.on) music.start(STAGES[n].song);
+  banner(STAGES[n].name, STAGES[n].sub, 2); sfx.pick(true);
+}
+function startGame() {
+  if (state === "over") GameSDK.newRound();
+  state = "play"; score = total = wilted = combo = maxCombo = 0; comboT = rainbowT = runT = 0; record = false;
+  ups.tank = ups.wide = ups.fast = ups.food = 0; tank.cap = tank.v = 1; tank.wait = 0;
+  clearFx(); clearDirector(); for (const p of petals) p.life = 0;
+  layout(); aim.u = 3; aim.lx = W / 2; aim.ly = py(0.5); stream.on = false; stream.a = stream.b = stream.tap = 0;
+  drop.next = 18; seal.cheer = 0;
+  goStage(0);
+}
+function endGame() {
+  state = "over"; overLock = 0.9; music.stop(); keys.delete(" "); stream.on = false; finger.down = false;
+  record = score > best; best = Math.max(best, score);
+  GameSDK.submitScore(score);
+  if (record) { sfx.clear(); flash(PAL.cream, 0.3); zoomPunch(1.06, 0.3); petalRain(26); }
+}
+function addScore(n, x, y, color = PAL.cream) { const v = n * (rainbowT > 0 ? 2 : 1); score += v; popup(popX(x), Math.max(y, L.hud + 12), `+${v}`, color); }
+function petal(x, y, col, sp = 130, up = 90) {
+  const p = petals[petalNext]; petalNext = (petalNext + 1) % petals.length;
+  const a = Math.random() * TAU; p.x = x; p.y = y; p.vx = Math.cos(a) * sp * rnd(0.4, 1); p.vy = Math.sin(a) * sp * rnd(0.4, 1) - up;
+  p.r = a; p.vr = rnd(-6, 6); p.life = rnd(0.9, 1.6); p.s = rnd(0.7, 1.2); p.col = col;
+}
+function petalRain(n) { for (let i = 0; i < n; i++) petal(rnd(0, W), rnd(-10, H * 0.3), PETALS[i % PETALS.length], 60, -20); }
+
+function bloom(f) {
+  const x = px(f.i), y = headY(f);
+  f.st = "bloom"; f.t = 0; f.g = 1; f.weed = f.pull = f.eat = 0; f.sq.kick(0.5);
+  combo++; maxCombo = Math.max(maxCombo, combo); comboT = COMBO_SEC; total++; cnt++;
+  addScore(100 + Math.min(combo - 1, 20) * 10, x, y - 34 * L.S, PAL.yellow);
+  sfx.bloom(combo); burst(x, y, PAL.yellow, 10, 190); for (let i = 0; i < 5; i++) petal(x, y, f.col);
+  hitStop(0.035); shake(2.5, 0.08); seal.cheer = Math.max(seal.cheer, 0.5);
+  if (combo % 10 === 0) startRainbow();
+  if (stage < 3 && cnt >= STAGES[stage].goal && phase === "play" && !boss.on) { if (stage === 2) bossStart(); else stageClear(); }
+}
+function startRainbow() {
+  rainbowT = 5; tank.v = tank.cap; tank.dry = false;
+  sfx.rainbow(); flash(PAL.cream, 0.25); zoomPunch(1.07, 0.35); hitStop(0.08); seal.cheer = 1; petalRain(14);
+}
+function wilt(f, why) {
+  const x = px(f.i), y = headY(f);
+  f.st = "dead"; f.t = 0; f.g = f.pull = f.eat = 0; wilted++; combo = 0; comboT = 0;
+  sfx.wilt(); shake(7, 0.22); flash(COL.dry, 0.2); seal.sq.kick(-0.35); burst(x, y, COL.dry, 12, 120);
+  popup(popX(x), y - 30 * L.S, why, shade(PAL.pink, 0.5));
+  for (const q of flowers) if (q.st === "live" && q.g < 0.32) q.g = 0.32; // 한꺼번에 우르르 시들지 않게 나머지 꽃은 숨을 돌려요
+  if (wilted >= MAX_WILT && phase === "play") { phase = "fail"; phT = 1.3; hitStop(0.18); music.stop(); }
+}
+function stageClear() {
+  phase = "clear"; phT = 2.1; fireT = 0; rainbowT = 0;
+  for (const f of flowers) if (f.st === "live") { f.st = "bloom"; f.t = -1.5; f.weed = f.pull = 0; f.sq.kick(0.5); }
+  for (const s of snails) if (s.st !== "off") shoo(s);
+  const bonus = 500 * (stage + 1); score += bonus;
+  hitStop(0.14); zoomPunch(1.1, 0.5); flash(PAL.cream, 0.35); shake(6, 0.25); sfx.clear(); seal.cheer = 2.2; seal.sq.kick(0.4);
+  banner(`${STAGES[stage].name} 완성!`, `보너스 +${bonus}`, 2); petalRain(24);
+}
+
+/* ---- 강화 고르기 ---- */
+function openCards() {
+  phase = "card"; cardSel = 1; cardT = 12; cardLock = 0.45;
+  if (!music.on) music.start(STAGES[stage + 1].song); // 보스를 이기면 봄 곡으로 돌아와요
+  const skip = Math.floor(Math.random() * 4);
+  for (let i = 0, k = 0; i < 4; i++) if (i !== skip) cards[k++] = i;
+  finger.down = false; keys.clear();
+}
+const cardR = { x: 0, y: 0, w: 0, h: 0, row: false };
+function cardRect(i) {
+  const r = cardR; r.row = W < 460;
+  if (r.row) { r.w = Math.min(W - 32, 400); r.h = Math.min(104, (H - 160) / 3 - 10); r.x = (W - r.w) / 2; r.y = (H - (r.h * 3 + 24)) / 2 + 12 + i * (r.h + 12); }
+  else { r.w = Math.min(190, (W - 64) / 3); r.h = Math.min(210, H - 130); r.x = W / 2 + (i - 1.5) * r.w + (i - 1) * 14; r.y = (H - r.h) / 2 + 10; }
+  return r;
+}
+function pressCard(key) {
+  if (cardLock > 0) return;
+  if (key === "ArrowLeft" || key === "ArrowUp") { cardSel = (cardSel + 2) % 3; sfx.pick(false); }
+  if (key === "ArrowRight" || key === "ArrowDown") { cardSel = (cardSel + 1) % 3; sfx.pick(false); }
+  if (key === " " || key === "Enter") return takeCard(cardSel);
+  if (key === "pointer") for (let i = 0; i < 3; i++) { const r = cardRect(i); if (pointer.x >= r.x && pointer.x <= r.x + r.w && pointer.y >= r.y && pointer.y <= r.y + r.h) return takeCard(i); }
+}
+function takeCard(i) {
+  const u = UPS[cards[i]]; ups[u.k]++;
+  if (u.k === "tank") tank.cap = 1 + 0.35 * ups.tank;
+  flash(PAL.cream, 0.15); finger.down = false; keys.clear(); stream.tap = 0; stream.on = false;
+  goStage(stage + 1);
+}
+
+/* ---- 겨냥: 물이 떨어질 곳을 정해요. 손가락은 꽃 아래쪽에 둬도 그 칸의 꽃을 맞혀요 ---- */
+function consider(kind, i, x, top, foot, ty, bias) {
+  const dx = Math.abs(x - aim.bx);
+  let c;
+  if (mode === "key") { if (dx > L.colW * 0.75) return; c = dx; }
+  else {
+    const dy = aim.by > foot ? (aim.by - foot) * 0.35 : aim.by < top ? top - aim.by : 0;
+    if (dx > Math.max(L.colW * 0.62, 34)) return;
+    c = Math.hypot(dx, dy); if (c > 115 * L.S) return;
+  }
+  c += bias * L.S;
+  if (c < aim.cost) { aim.cost = c; aim.kind = kind; aim.i = i; aim.x = x; aim.y = ty; }
+}
+function resolveAim() {
+  const S = L.S, shift = wind.v * L.colW;
+  aim.cost = 1e9; aim.kind = ""; aim.i = -1;
+  if (mode === "key") { aim.bx = px(aim.u) + shift; aim.by = py(0.5); }
+  else { aim.bx = clamp(finger.x + shift, 8, W - 8); aim.by = finger.y; }
+  for (const f of flowers) if (f.st === "live") { const y = headY(f); consider("flower", f.i, px(f.i), y - 22 * S, py(ROW[f.i]) + 10 * S, y + 4 * S, 0); }
+  for (let i = 0; i < snails.length; i++) { const s = snails[i]; if (s.st === "walk" || s.st === "eat") { const y = py(s.v); consider("snail", i, px(s.u), y - 34 * S, y + 8 * S, y - 12 * S, -24); } }
+  if (boss.on && boss.st === "pull" && boss.rise > 0.5) { const y = py(boss.v); consider("boss", 0, px(boss.u), y - 96 * S, y + 8 * S, y - 74 * S, mode === "key" ? -22 : -8); }
+  if (aim.kind === "") { aim.x = clamp(aim.bx, 6, W - 6); aim.y = mode === "key" ? py(0.5) : clamp(aim.by, L.yFar - 40 * S, L.yNear); }
+}
+function pullWeed() {
+  if (aim.kind !== "flower") return;
+  const f = flowers[aim.i]; if (f.weed <= 0) return;
+  const x = px(f.i), y = py(ROW[f.i]);
+  f.weed = f.weed > 0.62 ? f.weed - 0.5 : 0;
+  for (let i = 0; i < 4; i++) petal(x, y - 14 * L.S, shade(PAL.green, -0.3), 110, 120);
+  burst(x, y, PAL.soil, 8, 140); sfx.pick(true); shake(2, 0.06);
+  if (f.weed <= 0) { f.sq.kick(0.3); addScore(30, x, y - 46 * L.S, shade(PAL.green, 0.5)); }
+}
+function shoo(s) { s.st = "roll"; s.t = 0; s.dir = s.u < s.f ? -1 : 1; }
+
+function updateStream(dt) {
+  const want = phase === "play" && ((mode === "ptr" && finger.down) || keys.has(" ") || stream.tap > 0);
+  stream.tap = Math.max(0, stream.tap - dt);
+  const l = keys.has("ArrowLeft"), r = keys.has("ArrowRight");
+  if (l !== r && phase === "play") {
+    if (mode !== "key") { mode = "key"; aim.u = (aim.lx - L.x0) / L.colW - wind.v; }
+    aim.hold += dt; aim.u = clamp(aim.u + (l ? -1 : 1) * (aim.hold < 0.1 ? 5 : 9) * dt, -0.3, 6.3);
+  } else {
+    aim.hold = 0; // 손을 떼면 가까운 목표 쪽으로 살짝 붙어요
+    if (mode === "key" && aim.kind) aim.u += ((aim.x - L.x0) / L.colW - wind.v - aim.u) * Math.min(1, dt * 8);
+  }
+  resolveAim();
+  const k = 1 - Math.exp(-17 * dt);
+  aim.lx += (aim.x - aim.lx) * k; aim.ly += (aim.y - aim.ly) * k;
+  const ax = clamp((aim.lx - L.sx) / (W * 0.4), -1, 1);
+  seal.side = lerp(seal.side, ax > 0.06 ? 1 : ax < -0.06 ? -1 : seal.side < 0 ? -1 : 1, Math.min(1, dt * 14));
+  camX = lerp(camX, aim.lx - W / 2, Math.min(1, dt * 2.5));
+
+  if (tank.dry && tank.v >= 0.24 * tank.cap) tank.dry = false;
+  const spray = want && !tank.dry;
+  if (spray) {
+    if (rainbowT > 0) tank.v = tank.cap; else tank.v -= TANK_USE * dt;
+    tank.wait = 0.2;
+    if (!stream.on || stream.a > 0) { stream.on = true; stream.a = stream.b = 0; seal.sq.kick(0.12); }
+    stream.b = Math.min(1, stream.b + dt / 0.11);
+    if ((stream.sfxT -= dt) <= 0) { stream.sfxT = 0.085; sfx.spray(); }
+    if (stream.b >= 1) {
+      hitWater(dt);
+      if ((stream.dropT -= dt) <= 0) { stream.dropT = 0.055; burst(aim.lx + rnd(-6, 6), aim.ly, rainbowT > 0 ? RAINBOW[Math.floor(Math.random() * 6)] : COL.water, 2, 130); }
+    }
+    if (tank.v <= 0) { tank.v = 0; tank.dry = true; popup(L.sx, L.sy - 112 * L.S, "물이 떨어졌어요!", shade(PAL.sky, 0.6)); seal.sq.kick(-0.25); sfx.pick(false); }
+  } else {
+    if (stream.on) { stream.b = Math.min(1, stream.b + dt / 0.11); stream.a += dt / 0.12; if (stream.a >= 1) stream.on = false; }
+    if (tank.wait > 0) tank.wait -= dt; else tank.v = Math.min(tank.cap, tank.v + TANK_FILL * (1 + 0.35 * ups.fast) * dt);
+  }
+  seal.lean = lerp(seal.lean, spray ? ax : ax * 0.35, Math.min(1, dt * 10)); seal.spray = spray;
+}
+function waterFlower(f, dt, k) {
+  if (f.weed > 0) { f.weed = Math.min(1, f.weed + dt * 0.75 * k); if (f.weed > 0.62) k *= 0.3; } // 다 자란 잡초는 물을 가로채요
+  f.g += WATER_RATE * dt * k * (f.leak ? 0.5 : 1); f.hit = 0.12; f.wet = WET_SEC * Math.max(0.25, 1 - 0.05 * heat()); f.held = false;
+  if (f.g >= 1) bloom(f);
+}
+function hitWater(dt) {
+  const S = L.S, col = (aim.lx - L.x0) / L.colW;
+  for (const f of flowers) {
+    if (f.st !== "live") continue;
+    if (Math.abs(aim.lx - px(f.i)) < 30 * S && Math.abs(aim.ly - headY(f)) < 40 * S) waterFlower(f, dt, 1);
+    else if (ups.wide && Math.abs(f.i - col) < 1.35) waterFlower(f, dt, 0.18 + 0.17 * ups.wide);
+    if (phase !== "play") return;
+  }
+  for (const s of snails) {
+    if (s.st !== "walk" && s.st !== "eat") continue;
+    const x = px(s.u), y = py(s.v);
+    if (Math.abs(aim.lx - x) < 34 * S && Math.abs(aim.ly - y + 12 * S) < 40 * S) {
+      s.hp -= dt; s.hop = 0.6;
+      if (s.hp <= 0) { shoo(s); addScore(50, x, y - 40 * S, shade(PAL.green, 0.5)); sfx.snail(); burst(x, y - 10 * S, COL.water, 12, 200); shake(3, 0.1); }
+    }
+  }
+  if (boss.on && boss.st === "pull" && Math.abs(aim.lx - px(boss.u)) < 36 * S && Math.abs(aim.ly - py(boss.v) + 74 * S) < 40 * S) hitBoss(dt);
+}
+
+/* ---- 보스: 심술 먹구름 두더지 대장 ---- */
+function bossStart() {
+  boss.on = true; boss.dead = false; boss.hp = BOSS_HP; boss.cool = boss.rise = boss.pull = 0; boss.st = "hide"; boss.t = 2.1; boss.f = -1; boss.spot = 1; boss.u = 3; boss.v = BOSS_SPOTS[1].v;
+  hitStop(0.16); shake(13, 1.1); flash(shade(COL.gray, -0.5), 0.5); zoomPunch(1.12, 0.6); sfx.boss(1); tone(60, 1, "sawtooth", 0.07, 35, 0.15);
+  banner("심술 먹구름 두더지 대장!", "불씨 모자에 물을 쏴서 식혀요", 2.4); music.start(SONG_BOSS);
+  for (let i = 0; i < 4; i++) burst(px(3) + rnd(-30, 30), py(boss.v), PAL.soil, 9, 260);
+}
+function bossPick() {
+  let pick = -1, n = 0;
+  for (const f of flowers) if (f.st === "live" && Math.random() * ++n < 1) pick = f.i;
+  if (pick < 0) return false;
+  boss.f = pick; boss.spot = pick <= 1 ? 0 : pick >= 5 ? 2 : pick === 3 || Math.random() < 0.5 ? 1 : pick < 3 ? 0 : 2;
+  boss.u = BOSS_SPOTS[boss.spot].u; boss.v = BOSS_SPOTS[boss.spot].v; boss.pull = 0;
+  return true;
+}
+function hitBoss(dt) {
+  boss.hit = 0.12; boss.cool += dt; boss.pull = Math.max(0, boss.pull - dt * 0.12);
+  if (Math.random() < dt * 22) petal(px(boss.u) + rnd(-16, 16), py(boss.v) - 84 * L.S, PAL.cream, 30, 80); // 김이 나요
+  if (boss.cool < COOL_SEC) return;
+  boss.cool = 0; boss.hp--; if (boss.f >= 0) flowers[boss.f].pull = 0;
+  const x = px(boss.u), y = py(boss.v) - 60 * L.S;
+  addScore(300, x, y - 40 * L.S, PAL.yellow); sfx.boss(1.7); hitStop(0.1); zoomPunch(1.06, 0.25); shake(8, 0.25); burst(x, y, PAL.cream, 18, 260);
+  if (boss.hp <= 0) {
+    boss.dead = true; boss.st = "dead"; boss.t = 1.6; music.stop();
+    addScore(1500, x, y - 70 * L.S, PAL.cream); hitStop(0.28); zoomPunch(1.2, 0.8); flash("#ffffff", 0.6); shake(16, 0.7); sfx.boss(0.8); petalRain(30);
+    for (let i = 0; i < 4; i++) burst(x + rnd(-30, 30), y + rnd(-30, 30), RAINBOW[i], 12, 340);
+    for (const s of snails) if (s.st !== "off") shoo(s);
+    return;
+  }
+  boss.st = "stun"; boss.t = 1;
+  if (boss.hp === 3 || boss.hp === 1) { spawnSnail(); spawnSnail(); popup(W / 2, L.hud + 40, "졸개 달팽이가 와요!", shade(PAL.green, 0.5)); }
+}
+function updateBoss(dt) {
+  boss.hit = Math.max(0, boss.hit - dt); boss.t -= dt;
+  boss.rise = clamp(boss.rise + (boss.st === "hide" ? -dt / 0.3 : dt / 0.35), 0, 1);
+  if (boss.st === "hide") {
+    if (boss.t > 0) return;
+    if (!bossPick()) { boss.t = 0.3; return; }
+    boss.st = "pull"; shake(5, 0.3); sfx.boss(1.2); burst(px(boss.u), py(boss.v), PAL.soil, 16, 240);
+  } else if (boss.st === "pull") {
+    let f = flowers[boss.f];
+    if (f.st !== "live") { // 노리던 꽃이 피면 가까운 다른 꽃을 노려요. 없으면 다시 숨어요
+      const sp = BOSS_SPOTS[boss.spot]; f = null;
+      for (const g of flowers) if (g.st === "live" && g.i >= sp.a && g.i <= sp.b) f = g;
+      boss.pull *= 0.4;
+      if (!f) { if (boss.hit > 0) return; boss.st = "hide"; boss.t = 0.9; return; }
+      boss.f = f.i;
+    }
+    if (boss.hit <= 0) boss.pull = Math.min(runT < GRACE ? 0.7 : 1, boss.pull + dt / 8.5);
+    f.pull = boss.pull;
+    if (boss.pull >= 1) { boss.st = "laugh"; boss.t = 1; sfx.boss(1); wilt(f, "꽃을 뽑았어요!"); }
+  } else if (boss.t <= 0) {
+    if (boss.st === "dead") { boss.on = false; if (phase === "play") stageClear(); }
+    else { boss.st = "hide"; boss.t = 1.3; }
+  }
+}
+
+/* ---- 방해물과 아이템 ---- */
+function spawnSnail() {
+  let s = null, f = -1, n = 0;
+  for (const q of snails) if (q.st === "off") { s = q; break; }
+  for (const q of flowers) if (q.st === "live" && Math.random() * ++n < 1) f = q.i;
+  if (!s || f < 0) return;
+  const left = f < 3 || (f === 3 && Math.random() < 0.5);
+  s.st = "walk"; s.f = f; s.u = left ? -1 : 7; s.v = ROW[f] + 0.04; s.dir = left ? 1 : -1; s.hp = 0.35; s.t = s.rot = s.hop = 0;
+}
+function updateSnails(dt) {
+  for (const s of snails) {
+    if (s.st === "off") continue;
+    s.t += dt; s.hop = Math.max(0, s.hop - dt * 4);
+    if (s.st === "roll") { s.u += s.dir * 6.5 * dt; s.rot += s.dir * 16 * dt; if (s.u < -1.6 || s.u > 7.6) s.st = "off"; continue; }
+    if (flowers[s.f].st !== "live") { // 노리던 꽃이 피거나 사라지면 가까운 꽃으로 가요
+      let d = 99; for (const q of flowers) if (q.st === "live" && Math.abs(q.i - s.u) < d) { d = Math.abs(q.i - s.u); s.f = q.i; }
+      s.st = "walk"; if (d === 99) continue;
+    }
+    const f = flowers[s.f], goal = s.f + (s.u < s.f ? -0.36 : 0.36), tv = ROW[s.f] + 0.04;
+    s.dir = s.u < s.f ? 1 : -1; s.v += clamp(tv - s.v, -0.14 * dt, 0.14 * dt);
+    if (Math.abs(goal - s.u) > 0.05 || Math.abs(tv - s.v) > 0.03) { s.st = "walk"; if (s.hop <= 0.05) s.u += clamp(goal - s.u, -0.5 * dt, 0.5 * dt); }
+    else { if (s.st !== "eat") { s.st = "eat"; popup(popX(px(s.f)), headY(f) - 30 * L.S, "냠냠!", shade(PAL.green, 0.5)); } if (phase === "play") f.g -= 0.1 * dt; f.eat = 0.2; }
+  }
+}
+// 무지개 밭은 방해물 5가지가 한 바퀴예요. 3바퀴부터는 heat가 끝없이 올라서 꽃이 점점 더 빨리 말라요
+const lap = () => Math.max(1, Math.ceil(evN / 5)), heat = () => (stage === 3 ? Math.max(0, evN - 10) : 0);
+function updateHazards(dt) {
+  if (stage === 3 && (evT -= dt) <= 0) {
+    evA = evN % 5; evB = evN >= 5 ? (evA + 1 + (evN % 4)) % 5 : -1; evN++; evT = 14; // 한 바퀴 돌면 두 가지가 같이 와요
+    sun.on = has("sun"); sun.t = 0; wind.on = has("wind"); wind.t = 0; if (!wind.on) wind.to = 0;
+    snailT = weedT = 0.8; sfx.pick(true);
+    if (evB < 0) banner(EVENTS[evA].name, EVENTS[evA].sub, 1.7);
+    else if (evA) banner(`${EVENTS[evA].s} + ${EVENTS[evB].s}`, EVENTS[evN % 2 ? evB : evA].sub, 1.7);
+    else banner(`${lap()}바퀴! ${EVENTS[evA].s} + ${EVENTS[evB].s}`, lap() > 2 ? "이제 꽃이 더 빨리 말라요" : "방해물이 둘씩 와요", 2.2); // 바퀴가 바뀔 때 왜 어려워지는지 알려줘요
+  }
+  if (sun.on) {
+    sun.t += dt;
+    if (stage === 3) { sun.a = Math.min(1, sun.a + dt * 1.5); sun.u = 3 + Math.sin(sun.t * 0.55 - 1.2) * 2.7; }
+    else { const c = sun.t % 9; sun.a = clamp(Math.min(c, 9 - c) / 0.6, 0, 1); sun.u = [1.5, 4.5, 2.5, 5.5, 0.5, 3.5][Math.floor(sun.t / 9) % 6]; }
+  } else sun.a = Math.max(0, sun.a - dt * 1.5);
+  if (wind.on && (wind.t -= dt) <= 0) { wind.t = 5; wind.to = wind.to > 0 ? -0.85 : 0.85; }
+  wind.v += clamp(wind.to - wind.v, -1.1 * dt, 1.1 * dt);
+  if (has("snail") && !boss.on && (snailT -= dt) <= 0) {
+    const cap = stage === 3 || cnt > 10 ? 3 : 2; let n = 0; for (const s of snails) if (s.st === "walk" || s.st === "eat") n++;
+    if (n < cap) spawnSnail();
+    snailT = stage === 3 ? 2.4 : 4.6;
+  }
+  if (has("weed") && (weedT -= dt) <= 0) {
+    weedT = 2.3; let pick = -1, n = 0;
+    for (const f of flowers) if (f.st === "live" && f.weed <= 0 && Math.random() * ++n < 1) pick = f.i;
+    if (pick >= 0) flowers[pick].weed = 0.18;
+  }
+}
+function dropY() { const y = py(drop.v) - 16 * L.S; return drop.st === "fall" ? lerp(L.hud, y, drop.t / 2.6) : y - Math.abs(Math.sin(drop.t * 3)) * 5 * L.S; }
+function updateDrop(dt) { // 물방울 아이템: 겨냥하기만 해도 탱크가 가득 차요
+  if (drop.st === "off") { if ((drop.next -= dt) <= 0) { drop.st = "fall"; drop.t = 0; drop.u = rnd(0.6, 5.4); drop.v = rnd(0.15, 0.9); drop.next = rnd(17, 25); } return; }
+  drop.t += dt;
+  if (drop.st === "fall" && drop.t > 2.6) { drop.st = "land"; drop.t = 0; }
+  if (drop.st === "land" && drop.t > 7) { drop.st = "off"; return; }
+  const x = px(drop.u), y = dropY(), S = L.S;
+  const near = mode === "key" ? Math.abs(aim.bx - x) < L.colW * 0.5 : Math.abs(aim.bx - x) < 40 && aim.by > y - 40 && aim.by < y + 90 * S && (finger.down || stream.tap > 0);
+  if (!near && !(stream.on && Math.hypot(aim.lx - x, aim.ly - y) < 34 * S)) return;
+  drop.st = "off"; tank.v = tank.cap; tank.dry = false; sfx.pick(true); seal.cheer = 0.6;
+  burst(x, y, PAL.sky, 14, 200); burst(L.sx - 74 * S, L.sy - 40 * S, PAL.sky, 12, 160); popup(clamp(x, 60, W - 60), y - 26, "물탱크 가득!", shade(PAL.sky, 0.65));
+}
+
+function updateFlowers(dt) {
+  const st = STAGES[stage];
+  let dry = st.dry * (1 - 0.15 * ups.food) * (boss.on ? 0.72 : 1) * (runT < GRACE ? 0.85 : 1);
+  if (stage === 3) dry += 0.0035 * Math.max(0, evN - 1) + 0.0065 * heat(); // 상한이 없어서 언젠가는 끝나요
+  for (const f of flowers) {
+    f.sq.update(dt); f.t += dt; f.hit = Math.max(0, f.hit - dt); f.wet = Math.max(0, f.wet - dt); f.eat = Math.max(0, f.eat - dt);
+    if (f.st === "bloom" && f.t > 1.5) { f.st = "off"; for (let i = 0; i < 4; i++) petal(px(f.i), headY(f), f.col, 90, 70); }
+    if (f.st === "dead" && f.t > 1.6) f.st = "off";
+    if (f.st !== "live") continue;
+    if (!boss.on || boss.f !== f.i || boss.st !== "pull") f.pull = 0;
+    f.sun = sun.a > 0.5 && Math.abs(f.i - sun.u) < 0.9;
+    if (f.wet <= 0 && phase === "play") f.g -= dry * f.k * (f.sun ? 2 : 1) * dt;
+    if (f.weed > 0) f.weed = Math.min(1, f.weed + dt * 0.07);
+    if (runT < GRACE && f.g < 0.2) { // 처음 30초는 시들기 직전에 한 번 더 버텨요
+      f.g = 0.2; if (!f.held) { f.held = true; popup(popX(px(f.i)), headY(f) - 30 * L.S, "버텨요!", shade(PAL.pink, 0.5)); }
+    }
+    if (f.g <= 0 && phase === "play") wilt(f, "시들었어요");
+  }
+  const n = liveCount(), max = runT < GRACE ? 3 : boss.on ? 5 : st.max;
+  if (phase === "play" && n < max && (spawnT -= dt) <= 0) { spawnRandom(); spawnT = n < max - 1 ? rnd(0.35, 0.7) : rnd(0.7, 1.3); }
+}
+
+function update(dt) {
+  const gdt = updateDirector(dt); // hitStop 중에는 0
+  layout(); updateFx(dt); T += dt; blinkT = (blinkT + dt) % 3.4;
+  for (const p of petals) if (p.life > 0) { p.life -= dt; p.vy += 130 * dt; p.vx *= 1 - 1.2 * dt; p.vy *= 1 - 1.2 * dt; p.x += p.vx * dt; p.y += p.vy * dt; p.r += p.vr * dt; }
+  seal.sq.update(dt); seal.cheer = Math.max(0, seal.cheer - dt);
+  if (overLock > 0) overLock -= dt;
+  if (state === "title") return updateTitle(dt);
+  if (state !== "play" || gdt === 0) return;
+  if (phase === "card") { cardLock -= dt; cardT -= dt; if (cardT <= 0) takeCard(cardSel); return; }
+  phT -= gdt;
+  if (phase === "play") {
+    runT += gdt;
+    if (rainbowT > 0) rainbowT -= gdt;
+    else if (combo > 0 && !(boss.on && boss.hit > 0) && (comboT -= gdt) <= 0) { if (combo >= 3) popup(W / 2, L.hud + 34, "콤보가 끊겼어요", PAL.cream); combo = 0; }
+  }
+  updateStream(gdt);
+  if (phase === "play") { updateHazards(gdt); updateDrop(gdt); }
+  updateSnails(gdt);
+  if (boss.on) updateBoss(gdt);
+  updateFlowers(gdt);
+  if (phase === "clear") { // 꽃 폭죽
+    if ((fireT -= gdt) <= 0) { fireT = 0.17; const x = rnd(W * 0.1, W * 0.9), y = rnd(H * 0.2, H * 0.6), c = PETALS[Math.floor(Math.random() * 6)]; burst(x, y, c, 12, 260); for (let i = 0; i < 4; i++) petal(x, y, c, 170, 40); }
+    if (phT <= 0) openCards();
+  }
+  if (phase === "fail" && phT <= 0) endGame();
+}
+
+/* ===== 그리기: 배경 ===== */
+function ell(x, y, rx, ry, fill, lw = 2, rot = 0, line = "") {
+  ctx.beginPath(); ctx.ellipse(x, y, Math.max(0.1, rx), Math.max(0.1, ry), rot, 0, TAU);
+  if (fill) { ctx.fillStyle = fill; ctx.fill(); }
+  if (lw > 0) { ctx.lineWidth = lw; ctx.strokeStyle = line || shade(fill, -0.5); ctx.stroke(); }
+}
+function stroke(color, lw) { ctx.lineCap = "round"; ctx.lineJoin = "round"; ctx.lineWidth = lw; ctx.strokeStyle = color; ctx.stroke(); }
+const mixCache = new Map();
+function mixq(a, b, t) { // 색 섞기를 10단계로 나눠 기억해 둬요 (매 프레임 새로 만들지 않아요)
+  const q = Math.round(clamp(t, 0, 1) * 10), k = a + b + q; let v = mixCache.get(k);
+  if (!v) { v = mix(a, b, q / 10); mixCache.set(k, v); }
+  return v;
+}
+const seed = (i, k) => { const v = Math.sin(i * 127.1 + k * 311.7) * 43758.5; return v - Math.floor(v); };
+
+function rainbowArc(alpha) {
+  const r0 = Math.min(W * 0.62, (L.horizon - 10) * 1.15), lw = Math.max(6, r0 * 0.045);
+  ctx.globalAlpha = alpha; ctx.lineCap = "butt"; ctx.lineWidth = lw + 1;
+  for (let i = 0; i < 6; i++) { ctx.strokeStyle = RAINBOW[i]; ctx.beginPath(); ctx.arc(W / 2 - camX * 0.04, L.horizon + 30, r0 - i * lw, Math.PI, TAU); ctx.stroke(); }
+  ctx.globalAlpha = 1;
+}
+function drawFence(st) {
+  const S = L.S, y = L.horizon, off = -camX * 0.45, gap = 25 * S;
+  if (stage === 2) { // 돌담
+    const bw = 40 * S, bh = 15 * S, c = mix(COL.gray, COL.purple, 0.45);
+    for (let r = 1; r >= 0; r--) {
+      ctx.beginPath();
+      for (let x = ((off + r * bw * 0.5) % bw) - bw; x < W + bw; x += bw) { if (ctx.roundRect) ctx.roundRect(x + 1.5, y - (r + 1) * bh + 4 * S, bw - 3, bh - 2, 6 * S); else ctx.rect(x + 1.5, y - (r + 1) * bh + 4 * S, bw - 3, bh - 2); }
+      ctx.fillStyle = r ? shade(c, 0.14) : shade(c, -0.08); ctx.fill(); ctx.lineWidth = 2; ctx.strokeStyle = shade(c, -0.5); ctx.stroke();
+    }
+    ctx.beginPath(); for (let x = ((off + bw * 0.5) % bw) - bw; x < W + bw; x += bw) { ctx.moveTo(x + 8 * S, y - 2 * bh + 8 * S); ctx.lineTo(x + bw * 0.6, y - 2 * bh + 8 * S); }
+    ctx.globalAlpha = 0.5; stroke(shade(c, 0.5), 2); ctx.globalAlpha = 1;
+    return;
+  }
+  const c = stage === 1 ? shade(PAL.yellow, 0.55) : PAL.cream, line = shade(PAL.soil, stage === 1 ? 0 : 0.15);
+  ctx.fillStyle = c; ctx.lineWidth = 2; ctx.strokeStyle = line;
+  for (let k = 0; k < 2; k++) { ctx.beginPath(); ctx.rect(-4, y - (18 - k * 11) * S, W + 8, 4.5 * S); ctx.fill(); ctx.stroke(); }
+  const start = Math.floor(-off / gap) - 1;
+  if (stage !== 3) ctx.beginPath();
+  for (let n = start; n * gap + off < W + gap; n++) {
+    const x = n * gap + off, w = 11 * S, h = 27 * S;
+    if (stage === 3) ctx.beginPath();
+    ctx.moveTo(x, y + 4 * S); ctx.lineTo(x, y - h + 6 * S); ctx.lineTo(x + w / 2, y - h); ctx.lineTo(x + w, y - h + 6 * S); ctx.lineTo(x + w, y + 4 * S); ctx.closePath();
+    if (stage === 3) { ctx.fillStyle = shade(RAINBOW[((n % 6) + 6) % 6], 0.35); ctx.fill(); ctx.stroke(); }
+  }
+  if (stage !== 3) { ctx.fill(); ctx.stroke(); }
+}
+function drawScene() {
+  const st = STAGES[stage], S = L.S, hz = L.horizon, t = T;
+  sky(st.sky);
+  if (stage === 1) { // 뜨거운 해
+    const x = W * 0.8 - camX * 0.03, y = Math.max(L.hud + 34 * S, H * 0.2), r = 30 * S;
+    ctx.beginPath();
+    for (let i = 0; i < 12; i++) { const a = i * TAU / 12 + t * 0.25, r1 = r * 1.3, r2 = r * (1.65 + 0.12 * Math.sin(t * 4 + i * 2)); ctx.moveTo(x + Math.cos(a) * r1, y + Math.sin(a) * r1); ctx.lineTo(x + Math.cos(a) * r2, y + Math.sin(a) * r2); }
+    stroke(COL.orange, 5 * S); blob(x, y, r, r, PAL.yellow); eyes(x, y - 3 * S, 11 * S, -0.6, 0.8, 0); ctx.beginPath(); ctx.arc(x, y + 7 * S, 6 * S, 0.2, Math.PI - 0.2); stroke(shade(PAL.yellow, -0.6), 2);
+  }
+  if (stage === 2) { // 지는 해와 저녁 별
+    const x = W * 0.22 - camX * 0.03, y = hz - 64 * S;
+    ctx.globalAlpha = 0.3; ell(x, y, 52 * S, 52 * S, COL.orange, 0); ctx.globalAlpha = 1; ell(x, y, 34 * S, 34 * S, shade(COL.orange, 0.25), 0);
+  }
+  if (stage >= 2) {
+    for (let i = 0; i < 22; i++) {
+      const x = seed(i, 1) * W, y = seed(i, 2) * hz * 0.75, r = (1.2 + seed(i, 3) * 1.8) * (0.6 + 0.4 * Math.sin(t * 2.4 + i * 1.7));
+      ctx.globalAlpha = 0.9; ctx.fillStyle = PAL.cream; ctx.beginPath(); ctx.moveTo(x, y - r * 2.2); ctx.lineTo(x + r * 0.6, y); ctx.lineTo(x, y + r * 2.2); ctx.lineTo(x - r * 0.6, y); ctx.closePath(); ctx.moveTo(x - r * 2.2, y); ctx.lineTo(x, y - r * 0.6); ctx.lineTo(x + r * 2.2, y); ctx.lineTo(x, y + r * 0.6); ctx.closePath(); ctx.fill();
+    }
+    ctx.globalAlpha = 1;
+  }
+  if (stage === 3) rainbowArc(0.75); else if (rainbowT > 0) rainbowArc(Math.min(0.85, rainbowT));
+  clouds(t * 7 + camX * 0.06, stage === 1 ? 3 : 5, stage === 2 ? shade(COL.purple, 0.25) : "#ffffff", 0.08, stage === 1 ? 0.2 : 0.3);
+  hills(camX * 0.12 + 140, hz + 12 * S, Math.min(135 * S, hz * 0.62), st.far, 1 + stage * 2);
+  if (stage === 1) { // 아지랑이
+    for (let k = 0; k < 4; k++) {
+      ctx.beginPath(); const y = hz - (12 + k * 13) * S;
+      for (let x = 0; x <= W + 12; x += 12) { const yy = y + Math.sin(x * 0.03 + t * 3 + k * 1.3) * 3.5 * S; if (x) ctx.lineTo(x, yy); else ctx.moveTo(x, yy); }
+      ctx.globalAlpha = 0.3 - k * 0.05; stroke("#ffffff", 4 * S);
+    }
+    ctx.globalAlpha = 1;
+  }
+  hills(camX * 0.28 + 420, hz + 14 * S, 66 * S, st.near, 4 + stage);
+  for (let i = 0; i < 6; i++) { // 울타리 뒤 나무
+    const sp = W + 120, x = ((seed(i, 21) * sp - camX * 0.28) % sp + sp) % sp - 60, r = (13 + 8 * seed(i, 22)) * S, y = hz - 26 * S - r, c = mixq(shade(st.near, -0.18), i % 2 ? PAL.green : st.far, 0.25);
+    rrect(x - 3 * S, y, 6 * S, r + 28 * S, 1, shade(PAL.soil, -0.1), { outline: 1.5 });
+    ctx.beginPath(); circ(x - r * 0.7, y + r * 0.3, r * 0.75 + 2); circ(x + r * 0.7, y + r * 0.3, r * 0.75 + 2); circ(x, y - r * 0.4, r + 2); ctx.fillStyle = shade(c, -0.45); ctx.fill();
+    ctx.beginPath(); circ(x - r * 0.7, y + r * 0.3, r * 0.75); circ(x + r * 0.7, y + r * 0.3, r * 0.75); circ(x, y - r * 0.4, r); ctx.fillStyle = c; ctx.fill(); ell(x - r * 0.35, y - r * 0.7, r * 0.4, r * 0.26, shade(c, 0.35), 0, -0.5);
+  }
+  drawFence(st);
+  // 잔디: 깊이 띠와 풀포기
+  ctx.fillStyle = st.lawn; ctx.fillRect(-20, hz, W + 40, H - hz + 20);
+  ctx.fillStyle = shade(st.lawn, 0.1);
+  for (let k = 0; k < 3; k++) { const a = Math.pow((k * 2 + 1) / 6, 1.4), b = Math.pow((k * 2 + 2) / 6, 1.4); ctx.fillRect(-20, hz + (H - hz) * a, W + 40, (H - hz) * (b - a)); }
+  ctx.fillStyle = shade(st.lawn, -0.22); ctx.fillRect(-20, hz, W + 40, 3 * S);
+  ctx.beginPath();
+  for (let i = 0; i < 34; i++) {
+    const v = seed(i, 5), x = seed(i, 4) * W, y = lerp(hz + 12 * S, H - 6, v), h = (5 + 6 * v) * S, sw = Math.sin(t * 1.6 + i) * 2 * S;
+    ctx.moveTo(x - 3 * S, y); ctx.quadraticCurveTo(x - 4 * S, y - h * 0.6, x - 6 * S + sw, y - h); ctx.moveTo(x, y); ctx.lineTo(x + sw, y - h * 1.3); ctx.moveTo(x + 3 * S, y); ctx.quadraticCurveTo(x + 4 * S, y - h * 0.6, x + 6 * S + sw, y - h);
+  }
+  stroke(shade(st.lawn, -0.28), 2 * S);
+  for (let i = 0; i < 16; i++) { // 스테이지마다 다른 작은 장식: 들꽃 · 조약돌 · 버섯 · 무지개 꽃
+    const v = seed(i, 31), x = seed(i, 30) * W, y = lerp(hz + 14 * S, H - 8, v), q = (0.7 + 0.5 * v) * S;
+    if (stage === 1) { ell(x, y, 7 * q, 4.5 * q, mixq(PAL.soil, PAL.cream, 0.6), 1.6); ell(x + 7 * q, y + 1.5 * q, 4 * q, 3 * q, mixq(PAL.soil, PAL.cream, 0.4), 1.4); }
+    else if (stage === 2) { rrect(x - 2.4 * q, y - 7 * q, 4.8 * q, 8 * q, 2 * q, PAL.cream, { outline: 1.4 }); ctx.beginPath(); ctx.ellipse(x, y - 6 * q, 8 * q, 6.5 * q, 0, Math.PI, TAU); ctx.closePath(); ctx.fillStyle = i % 2 ? PAL.pink : COL.purple; ctx.fill(); stroke(COL.ink, 1.5); ell(x - 2.5 * q, y - 9 * q, 1.6 * q, 1.2 * q, PAL.cream, 0); }
+    else { for (let k = 0; k < 4; k++) { const a = k * TAU / 4 + i; ell(x + Math.cos(a) * 3 * q, y + Math.sin(a) * 2.6 * q, 2.6 * q, 2.4 * q, stage ? shade(RAINBOW[i % 6], 0.3) : PAL.cream, 1, 0, shade(st.lawn, -0.35)); } ell(x, y, 1.9 * q, 1.8 * q, PAL.yellow, 0); }
+  }
+  if (stage === 2) for (let i = 0; i < 7; i++) { // 반딧불
+    const x = (seed(i, 7) * W + Math.sin(t * 0.7 + i * 2) * 30 + W) % W, y = lerp(hz, H * 0.85, seed(i, 8)) + Math.sin(t * 1.1 + i) * 14;
+    ctx.globalAlpha = 0.35 + 0.35 * Math.sin(t * 3 + i * 2); ell(x, y, 6 * S, 6 * S, PAL.yellow, 0); ctx.globalAlpha = 1; ell(x, y, 2 * S, 2 * S, PAL.cream, 0);
+  }
+}
+function drawBeds() {
+  const S = L.S;
+  for (let i = 0; i < SLOTS; i++) {
+    const x = px(i), y = py(ROW[i]) + 2 * S;
+    ell(x, y + 2 * S, 25 * S, 9.5 * S, shade(PAL.soil, -0.18), 2); ell(x, y, 22 * S, 7 * S, PAL.soil, 0); ell(x - 6 * S, y - 1.5 * S, 8 * S, 2.2 * S, shade(PAL.soil, 0.22), 0);
+    ell(x + 9 * S, y + 2 * S, 2.5 * S, 1.6 * S, shade(PAL.soil, 0.4), 0);
+  }
+}
+function drawSun() {
+  if (sun.a <= 0.01) return;
+  const x = px(sun.u), w = L.colW * 0.92, S = L.S, pulse = 0.5 + 0.5 * Math.sin(T * 3);
+  for (let k = 0; k < 2; k++) {
+    const q = k ? 0.62 : 1;
+    ctx.globalAlpha = (k ? 0.22 : 0.2) * sun.a; ctx.fillStyle = k ? PAL.cream : PAL.yellow;
+    ctx.beginPath(); ctx.moveTo(x - w * 0.45 * q, 0); ctx.lineTo(x + w * 0.45 * q, 0); ctx.lineTo(x + w * q, L.yNear + 16 * S); ctx.quadraticCurveTo(x, L.yNear + 34 * S, x - w * q, L.yNear + 16 * S); ctx.closePath(); ctx.fill();
+  }
+  for (let i = 0; i < 7; i++) { const q = (T * 0.22 + seed(i, 3)) % 1, yy = lerp(L.yNear, L.horizon, q), xx = x + (seed(i, 6) - 0.5) * w * 1.5 + Math.sin(T * 2 + i) * 5; ctx.globalAlpha = sun.a * 0.7 * Math.sin(q * Math.PI); ell(xx, yy, 2.4 * S, 2.4 * S, shade(PAL.yellow, 0.3), 0); }
+  ctx.globalAlpha = sun.a; // 햇볕 표시
+  const iy = L.horizon - 8 * S, ir = 9 * S; ctx.beginPath();
+  for (let i = 0; i < 8; i++) { const a = i * TAU / 8 + T; ctx.moveTo(x + Math.cos(a) * ir * 1.35, iy + Math.sin(a) * ir * 1.35); ctx.lineTo(x + Math.cos(a) * ir * (1.75 + pulse * 0.2), iy + Math.sin(a) * ir * (1.75 + pulse * 0.2)); }
+  stroke(shade(COL.orange, -0.15), 3 * S); ell(x, iy, ir, ir, PAL.yellow, 2, 0, shade(COL.orange, -0.3)); ctx.globalAlpha = 1;
+}
+function drawWind() {
+  const a = Math.min(1, Math.abs(wind.v)); if (a < 0.05) return;
+  const S = L.S, dir = Math.sign(wind.v);
+  ctx.beginPath();
+  for (let i = 0; i < 9; i++) {
+    const sp = W + 160, x = ((seed(i, 2) * sp + dir * T * (260 + 120 * seed(i, 9))) % sp + sp) % sp - 80, y = lerp(L.horizon - 20 * S, L.yNear, seed(i, 1)), w = (40 + 30 * seed(i, 5)) * S * dir;
+    ctx.moveTo(x - w, y); ctx.quadraticCurveTo(x - w * 0.4, y - 6 * S, x, y); if (i % 3 === 0) ctx.arc(x, y - 6 * S, 6 * S, Math.PI / 2, dir > 0 ? -Math.PI : TAU, dir > 0);
+  }
+  ctx.globalAlpha = a * 0.75; stroke("#ffffff", 2.5 * S);
+  for (let i = 0; i < 4; i++) { const sp = W + 80, x = ((seed(i, 12) * sp + dir * T * 190) % sp + sp) % sp - 40, y = lerp(L.horizon, L.yNear, seed(i, 11)) + Math.sin(T * 4 + i) * 12; ell(x, y, 6 * S, 3 * S, shade(PAL.green, -0.15), 1, T * 4 + i); }
+  ctx.globalAlpha = 1;
+}
+
+/* ===== 그리기: 꽃·달팽이·보스·노라라 ===== */
+function drawPot(x, y, S, wet) { // 구멍 난 화분
+  const c = mix(PAL.soil, COL.orange, 0.45), w = 17 * S, h = 18 * S;
+  ctx.beginPath(); ctx.moveTo(x - w, y - h); ctx.lineTo(x + w, y - h); ctx.lineTo(x + w * 0.68, y + 3 * S); ctx.lineTo(x - w * 0.68, y + 3 * S); ctx.closePath();
+  ctx.fillStyle = c; ctx.fill(); stroke(shade(c, -0.5), 2.2);
+  ctx.globalAlpha = 0.35; ctx.fillStyle = shade(c, -0.4); ctx.beginPath(); ctx.moveTo(x + w * 0.3, y - h); ctx.lineTo(x + w, y - h); ctx.lineTo(x + w * 0.68, y + 3 * S); ctx.lineTo(x + w * 0.2, y + 3 * S); ctx.fill(); ctx.globalAlpha = 1;
+  rrect(x - w * 1.14, y - h - 4 * S, w * 2.28, 7 * S, 3 * S, shade(c, 0.12), { outline: 2 });
+  ctx.beginPath(); ctx.moveTo(x - 8 * S, y - h + 4 * S); ctx.lineTo(x - 3 * S, y - 10 * S); ctx.lineTo(x - 8 * S, y - 6 * S); ctx.lineTo(x - 4 * S, y); stroke(shade(c, -0.65), 2);
+  ell(x + 5 * S, y - 6 * S, 3 * S, 2.6 * S, shade(c, -0.65), 0);
+  const n = wet ? 3 : 1; // 물이 줄줄 새요
+  for (let i = 0; i < n; i++) { const q = (T * (wet ? 2.2 : 0.8) + i / n) % 1; ctx.globalAlpha = 1 - q; ell(x + (7 + q * 8) * S, y + (-5 + q * q * 12) * S, 2.2 * S, 3 * S, PAL.sky, 0); }
+  ctx.globalAlpha = 1;
+}
+function drawFlower(f, x, foot, S) {
+  const dead = f.st === "dead", full = f.st === "bloom", d = dead ? 1 : clamp((0.58 - f.g) / 0.5, 0, 1), open = full ? 1.2 : 0.6 + 0.4 * clamp(f.g / 0.95, 0, 1);
+  const fade = dead ? clamp((1.6 - f.t) / 0.5, 0, 1) : full ? clamp((1.5 - f.t) / 0.25, 0, 1) : 1;
+  ctx.save(); ctx.globalAlpha = fade;
+  if (f.leak) { drawPot(x, foot, S, f.hit > 0); foot -= 17 * S; }
+  beginSquash(x, foot, f.sq);
+  const shakeX = f.pull > 0 ? Math.sin(T * 40) * 2.5 * S * (0.4 + f.pull) : f.eat > 0 ? Math.sin(T * 26) * 1.5 * S : 0;
+  const sway = Math.sin(T * 1.8 + f.i * 1.3) * 2 * S * (1 - d) + shakeX, lift = f.pull * 10 * S;
+  const hx = x + f.dir * d * 17 * S + sway, hy = foot - (47 - 25 * d) * S - lift - (full ? Math.abs(Math.sin(T * 6)) * 3 * S : 0);
+  const green = mixq(shade(PAL.green, -0.22), COL.dry, dead ? 1 : d * 0.65), line = shade(green, -0.5);
+  ctx.beginPath(); ctx.moveTo(x, foot - lift * 0.5); ctx.quadraticCurveTo(x - f.dir * 3 * S, foot - (46 - 4 * d) * S - lift, hx, hy + (d > 0.4 ? -2 * S : 0)); stroke(line, 7 * S); stroke(green, 3.6 * S);
+  for (let k = -1; k <= 1; k += 2) { // 잎
+    const a = k * (0.55 - d * 0.95), lx = x + k * 10 * S, ly = foot - (13 + (k > 0 ? 5 : 0)) * S + d * 4 * S;
+    ell(lx, ly, 10 * S, 4.6 * S, green, 2, -a, line);
+  }
+  const c = dead ? COL.dry : mixq(f.col, COL.dry, d * 0.75), R = 11 * S * open, lw = Math.max(1.5, 1.8 * S), tilt = f.dir * d * 0.9 + Math.sin(T * 2 + f.i) * 0.06;
+  if (full) { ctx.globalAlpha = fade * (0.35 + 0.15 * Math.sin(T * 9)); ell(hx, hy, 30 * S, 30 * S, shade(PAL.yellow, 0.45), 0); ctx.globalAlpha = fade; }
+  for (let i = 0; i < 5; i++) { const a = i * TAU / 5 - TAU / 4 + tilt; ell(hx + Math.cos(a) * R, hy + Math.sin(a) * R, 10.5 * S * open, 8.4 * S * open, c, lw, a); }
+  ctx.beginPath(); for (let i = 0; i < 5; i++) { const a = i * TAU / 5 - TAU / 4 + tilt; ctx.moveTo(hx + Math.cos(a) * R * 0.9, hy + Math.sin(a) * R * 0.9); ctx.lineTo(hx + Math.cos(a) * R * 1.45, hy + Math.sin(a) * R * 1.45); }
+  stroke(shade(c, 0.5), 2.2 * S); // 꽃잎 결
+  const cc = dead ? shade(COL.dry, -0.2) : mixq(f.col === PAL.yellow ? COL.orange : PAL.yellow, COL.dry, d * 0.5);
+  ell(hx, hy, 9.6 * S, 9.2 * S, cc, lw); ell(hx - 3.4 * S, hy - 4.8 * S, 2.6 * S, 1.4 * S, shade(cc, 0.6), 0, -0.5);
+  ctx.fillStyle = COL.ink; // 얼굴
+  const ey = hy - 1 * S;
+  ctx.beginPath();
+  if (dead || full) { const k = full ? -1 : 1; for (let q = -1; q <= 1; q += 2) { ctx.moveTo(hx + (q * 4 - 1.9) * S, ey - k * 1 * S); ctx.quadraticCurveTo(hx + q * 4 * S, ey + k * 2 * S, hx + (q * 4 + 1.9) * S, ey - k * 1 * S); } stroke(COL.ink, 1.8 * S); }
+  else { circ(hx - 3.8 * S, ey, 1.7 * S); circ(hx + 3.8 * S, ey, 1.7 * S); ctx.fill(); }
+  ctx.beginPath();
+  if (full) { ctx.arc(hx, hy + 2 * S, 3.2 * S, 0, Math.PI); ctx.fillStyle = COL.red; ctx.fill(); }
+  else if (d > 0.45) { ctx.arc(hx, hy + 6 * S, 2.6 * S, Math.PI + 0.3, TAU - 0.3); stroke(COL.ink, 1.5 * S); }
+  else { ctx.arc(hx, hy + 1.6 * S, 2.8 * S, 0.3, Math.PI - 0.3); stroke(COL.ink, 1.5 * S); }
+  if (!dead && d > 0.6 && f.st === "live") { const q = (T * 0.9 + f.i * 0.3) % 1; ctx.globalAlpha = 1 - q; ell(hx + 8 * S, hy - 8 * S + q * 14 * S, 2 * S, 3 * S, PAL.sky, 1); } // 땀방울
+  ctx.restore(); ctx.restore();
+}
+function drawWeed(f, x, foot, S) {
+  if (f.weed <= 0) return;
+  const h = (14 + 52 * f.weed) * S, g = shade(PAL.green, -0.42), big = f.weed > 0.62;
+  for (let k = -2; k <= 2; k++) {
+    const bx = x + k * 8 * S, sw = Math.sin(T * 2.2 + k + f.i) * 3 * S, hh = h * (1 - Math.abs(k) * 0.13);
+    ctx.beginPath(); ctx.moveTo(bx - 5 * S, foot + 4 * S); ctx.quadraticCurveTo(bx - 5 * S + k * 2 * S, foot - hh * 0.5, bx + k * 4 * S + sw, foot - hh); ctx.quadraticCurveTo(bx + 6 * S + k * 2 * S, foot - hh * 0.5, bx + 5 * S, foot + 4 * S); ctx.closePath();
+    ctx.fillStyle = k % 2 ? g : shade(g, 0.18); ctx.fill(); stroke(shade(g, -0.5), 1.8);
+  }
+  const fy = foot - Math.min(18, 7 + 12 * f.weed) * S; // 심술 난 잡초 얼굴
+  if (big) { eyes(x, fy, 8 * S, 0, 0.3); ctx.beginPath(); ctx.moveTo(x - 8 * S, fy - 7 * S); ctx.lineTo(x - 2 * S, fy - 4 * S); ctx.moveTo(x + 8 * S, fy - 7 * S); ctx.lineTo(x + 2 * S, fy - 4 * S); stroke(COL.ink, 2 * S); }
+  else { ctx.fillStyle = COL.ink; ctx.beginPath(); circ(x - 3 * S, fy + 3 * S, 1.6 * S); circ(x + 3 * S, fy + 3 * S, 1.6 * S); ctx.fill(); }
+}
+function drawSnail(s, S) {
+  const x = px(s.u), y = py(s.v), roll = s.st === "roll", bob = roll ? -Math.abs(Math.sin(s.t * 12)) * 14 * S : -s.hop * 4 * S, d = s.dir;
+  groundShadow(x, y + 2 * S, 34 * S);
+  const body = shade(PAL.green, -0.1), shell = COL.orange;
+  if (!roll) {
+    const st = Math.sin(s.t * 7) * 2 * S;
+    ctx.beginPath(); ctx.moveTo(x - d * (18 * S + st), y + 2 * S); ctx.quadraticCurveTo(x - d * 4 * S, y - 9 * S, x + d * 10 * S, y - 7 * S + bob); ctx.quadraticCurveTo(x + d * 14 * S, y - 22 * S + bob, x + d * 20 * S, y - 19 * S + bob); ctx.quadraticCurveTo(x + d * 27 * S, y - 12 * S + bob, x + d * (20 * S + st), y + 2 * S); ctx.closePath();
+    ctx.fillStyle = body; ctx.fill(); stroke(shade(body, -0.5), 2.2);
+    for (let k = 0; k < 2; k++) { // 눈 더듬이
+      const ex = x + d * (17 + k * 7) * S, ey = y - (31 - k * 2) * S + bob + Math.sin(s.t * 5 + k) * 1.5 * S;
+      ctx.beginPath(); ctx.moveTo(x + d * (17 + k * 4) * S, y - 17 * S + bob); ctx.lineTo(ex, ey); stroke(shade(body, -0.5), 4 * S); stroke(body, 2 * S);
+      ell(ex, ey, 4 * S, 4.4 * S, "#ffffff", 1.6, 0, COL.ink); ell(ex + d * 1.3 * S, ey + 0.5 * S, 1.8 * S, 2 * S, COL.ink, 0);
+    }
+    ctx.beginPath(); if (s.st === "eat") ell(x + d * 21 * S, y - 10 * S, 2.4 * S, (1.5 + Math.abs(Math.sin(T * 14)) * 2) * S, COL.red, 1.5); else { ctx.arc(x + d * 20 * S, y - 12 * S + bob, 3 * S, 0.3, 2.4); stroke(COL.ink, 1.5 * S); }
+  }
+  ctx.save(); ctx.translate(x - d * 3 * S, y - 14 * S + bob); ctx.rotate(roll ? s.rot : 0); // 소용돌이 껍질
+  blob(0, 0, 14 * S, 13.5 * S, shell);
+  ctx.beginPath(); for (let i = 0; i <= 20; i++) { const a = i * 0.62, r = (11 - i * 0.5) * S; if (i) ctx.lineTo(Math.cos(a) * r, Math.sin(a) * r); else ctx.moveTo(r, 0); } stroke(shade(shell, -0.45), 2.2 * S);
+  ctx.restore();
+  if (roll) { ell(x + 10 * S, y - 26 * S + bob, 3 * S, 4 * S, PAL.sky, 1); popupStar(x, y - 34 * S + bob, S); }
+}
+function popupStar(x, y, S) { for (let i = 0; i < 3; i++) { const a = T * 7 + i * 2.1; ell(x + Math.cos(a) * 15 * S, y + Math.sin(a) * 5 * S, 2.6 * S, 2.6 * S, PAL.yellow, 1); } }
+
+function drawBoss(S) {
+  const x = px(boss.u), foot = py(boss.v) + 4 * S, r = ease.outBack(boss.rise), stun = boss.st === "stun" || boss.st === "dead", heat = boss.dead ? 0 : (1 - 0.45 * boss.cool / COOL_SEC) * (0.45 + 0.11 * boss.hp);
+  if (boss.st === "pull" && boss.f >= 0 && boss.rise > 0.5) { // 땅속으로 뻗은 흙 자국
+    const f = flowers[boss.f], fx = px(f.i), fy = py(ROW[f.i]) + 4 * S;
+    for (let i = 1; i < 7; i++) { const q = i / 7; if (q > 0.25 + boss.pull * 1.6) break; ell(lerp(x, fx, q) + Math.sin(i * 3) * 3 * S, lerp(foot, fy, q) + Math.sin(T * 10 + i) * 1.2 * S, 8 * S, 4.5 * S, shade(PAL.soil, i % 2 ? 0 : 0.15), 1.8); }
+  }
+  ell(x, foot, 42 * S, 11 * S, shade(PAL.soil, -0.35), 2.5);
+  if (r > 0.02) {
+    const jx = boss.hit > 0 ? Math.sin(T * 50) * 2 * S : 0, g = boss.hit > 0 ? shade(COL.gray, 0.2) : COL.gray, dark = shade(COL.gray, -0.58), y = foot + (1 - r) * 100 * S + (stun ? 3 * S : Math.sin(T * 4) * 1.5 * S);
+    ctx.save(); ctx.beginPath(); ctx.rect(x - 90 * S, foot - 190 * S, 180 * S, 190 * S + 3 * S); ctx.clip(); ctx.translate(jx, 0);
+    for (let pass = 0; pass < 3; pass++) { // 먹구름 몸
+      ctx.beginPath(); ctx.fillStyle = pass === 0 ? dark : pass === 1 ? shade(g, -0.2) : g;
+      const e = pass === 0 ? 3 * S : pass === 2 ? -1 * S : 0, oy = pass === 2 ? -3 * S : 0, ox = pass === 2 ? -2 * S : 0;
+      circ(x - 24 * S + ox, y - 18 * S + oy, 17 * S + e); circ(x + 24 * S + ox, y - 18 * S + oy, 17 * S + e); circ(x - 14 * S + ox, y - 42 * S + oy, 19 * S + e); circ(x + 14 * S + ox, y - 42 * S + oy, 19 * S + e); circ(x + ox, y - 26 * S + oy, 26 * S + e); ctx.fill();
+    }
+    ctx.globalAlpha = 0.5; ell(x - 20 * S, y - 52 * S, 7 * S, 4 * S, "#ffffff", 0, -0.6); ctx.globalAlpha = 1;
+    const reach = boss.st === "pull" ? Math.sin(T * 12) * 3 * S : 0; // 앞발
+    for (let k = -1; k <= 1; k += 2) { const hx = x + k * (32 * S), hy = y - 10 * S + reach * k; ell(hx, hy, 11 * S, 9 * S, shade(PAL.pink, 0.2), 2.2, k * 0.3); for (let q = -1; q <= 1; q++) ell(hx + (q * 6 + k * 2) * S, hy + 8 * S, 2.6 * S, 4.4 * S, PAL.cream, 1.4, 0, COL.ink); }
+    const ey = y - 38 * S;
+    if (stun) { ctx.beginPath(); for (let k = -1; k <= 1; k += 2) { const ex = x + k * 11 * S; ctx.moveTo(ex - 5 * S, ey - 4 * S); ctx.lineTo(ex + 5 * S, ey + 4 * S); ctx.moveTo(ex + 5 * S, ey - 4 * S); ctx.lineTo(ex - 5 * S, ey + 4 * S); } stroke(COL.ink, 3 * S); popupStar(x, y - 66 * S, S * 1.5); }
+    else {
+      const tf = boss.f >= 0 ? clamp((px(boss.f) - x) / (40 * S), -1, 1) : 0;
+      eyes(x, ey, 17 * S, tf, 0.5, 0, 22 * S);
+      ctx.beginPath(); ctx.moveTo(x - 21 * S, ey - 11 * S); ctx.lineTo(x - 5 * S, ey - 4 * S); ctx.moveTo(x + 21 * S, ey - 11 * S); ctx.lineTo(x + 5 * S, ey - 4 * S); stroke(COL.ink, 4 * S); // 사나운 눈썹
+    }
+    ell(x, y - 27 * S, 9 * S, 6 * S, PAL.pink, 2); ell(x - 3 * S, y - 29 * S, 2.6 * S, 1.4 * S, "#ffffff", 0);
+    if (boss.st === "laugh") ell(x, y - 15 * S, 10 * S, (4 + Math.abs(Math.sin(T * 16)) * 4) * S, COL.red, 2); else { ctx.beginPath(); ctx.arc(x, y - 11 * S, 8 * S, Math.PI + 0.35, TAU - 0.35); stroke(COL.ink, 2.4 * S); }
+    ctx.beginPath(); ctx.rect(x - 4.5 * S, y - 19 * S, 4.5 * S, 6 * S); ctx.rect(x, y - 19 * S, 4.5 * S, 6 * S); ctx.fillStyle = PAL.cream; ctx.fill(); stroke(COL.ink, 1.4);
+    // 불씨 모자
+    const hy = y - 60 * S;
+    if (heat > 0.05) for (let pass = 0; pass < 3; pass++) {
+      const c = pass === 0 ? COL.red : pass === 1 ? COL.orange : PAL.yellow, q = (1 - pass * 0.28) * heat;
+      for (let k = -1; k <= 1; k++) { const fw = 12 * S * q, fh = (k ? 25 : 38) * S * q * (1 + 0.14 * Math.sin(T * 13 + k * 2 + pass)), fx = x + k * 13 * S; ctx.beginPath(); ctx.moveTo(fx - fw, hy); ctx.quadraticCurveTo(fx - fw * 1.1, hy - fh * 0.5, fx + Math.sin(T * 9 + k) * 4 * S, hy - fh); ctx.quadraticCurveTo(fx + fw * 1.1, hy - fh * 0.5, fx + fw, hy); ctx.closePath(); ctx.fillStyle = c; ctx.fill(); if (pass === 0) stroke(shade(COL.red, -0.4), 2); }
+    }
+    rrect(x - 22 * S, hy - 3 * S, 44 * S, 13 * S, 6 * S, shade(PAL.soil, -0.3), { outline: 2.5 }); ell(x - 10 * S, hy + 3 * S, 3 * S, 2 * S, COL.orange, 0); ell(x + 8 * S, hy + 4 * S, 4 * S, 2 * S, PAL.yellow, 0);
+    if (boss.st === "dead" || boss.st === "stun") for (let i = 0; i < 4; i++) { const q = (T * 0.8 + i / 4) % 1; ctx.globalAlpha = 0.7 * (1 - q); ell(x + Math.sin(T * 3 + i * 2) * 12 * S, hy - q * 46 * S, (5 + q * 9) * S, (5 + q * 8) * S, PAL.cream, 0); }
+    ctx.restore(); ctx.globalAlpha = 1;
+    if (boss.st === "pull") { // 식히기 눈금
+      const ry = hy - 12 * S, R = 35 * S; ctx.beginPath(); ctx.arc(x, ry, R, 0, TAU); ctx.globalAlpha = 0.45; stroke(COL.ink, 7 * S); ctx.globalAlpha = 1;
+      if (boss.cool > 0) { ctx.beginPath(); ctx.arc(x, ry, R, -TAU / 4, -TAU / 4 + TAU * boss.cool / COOL_SEC); stroke(PAL.sky, 6 * S); }
+    }
+  }
+  for (let i = 0; i < 6; i++) ell(x + (i - 2.5) * 14 * S, foot + (5 + (i % 2) * 3) * S, 10 * S, 6.5 * S, shade(PAL.soil, i % 2 ? 0.12 : 0), 2); // 앞 흙더미
+}
+function nozzleX(S) { return L.sx + seal.side * 33 * S + seal.lean * 5 * S; }
+function nozzleY(S) { return L.sy - 55 * S; }
+function drawTank(x, y, S) {
+  const w = 42 * S, h = 58 * S, q = clamp(tank.v / tank.cap, 0, 1), low = q < 0.25 || tank.dry, big = 1 + 0.12 * ups.tank;
+  ctx.save(); ctx.translate(x, y); ctx.scale(big, big);
+  groundShadow(0, 2 * S, w * 1.25); rrect(-w / 2, -h, w, h, 8 * S, shade(PAL.sky, -0.5), { outline: 0 });
+  ctx.save(); rrectPath(-w / 2, -h, w, h, 8 * S); ctx.clip();
+  const ly = -h * q, c = rainbowT > 0 ? RAINBOW[Math.floor(T * 10) % 6] : low && Math.sin(T * 14) > 0 ? COL.red : PAL.sky;
+  ctx.fillStyle = c; ctx.beginPath(); ctx.moveTo(-w / 2, 2); for (let i = 0; i <= 6; i++) ctx.lineTo(-w / 2 + w * i / 6, ly + Math.sin(T * 5 + i) * 1.8 * S); ctx.lineTo(w / 2, 2); ctx.closePath(); ctx.fill();
+  ctx.globalAlpha = 0.45; ctx.fillStyle = "#ffffff"; ctx.fillRect(-w / 2 + 5 * S, -h + 6 * S, 5 * S, h - 14 * S); ctx.globalAlpha = 1;
+  ctx.restore();
+  rrectPath(-w / 2, -h, w, h, 8 * S); ctx.lineWidth = 3; ctx.strokeStyle = low ? COL.red : shade(PAL.sky, -0.68); ctx.stroke();
+  for (let k = 0; k < 2; k++) rrect(-w / 2 - 2 * S, -h + (7 + k * 38) * S, w + 4 * S, 6 * S, 2 * S, PAL.yellow, { outline: 1.8 });
+  ell(0, -h * 0.5, 6 * S, 7 * S, PAL.cream, 1.5, 0, shade(PAL.sky, -0.6)); ctx.beginPath(); ctx.moveTo(0, -h * 0.5 - 12 * S); ctx.lineTo(-4.5 * S, -h * 0.5 - 3 * S); ctx.lineTo(4.5 * S, -h * 0.5 - 3 * S); ctx.closePath(); ctx.fillStyle = PAL.cream; ctx.fill();
+  ctx.restore();
+}
+function drawSeal(mood) { // mood: idle | spray | cheer | sad
+  const S = L.S, x = L.sx, foot = L.sy, sad = mood === "sad", cheer = mood === "cheer", spray = mood === "spray";
+  const c = COL.seal, line = shade(c, -0.55), dark = shade(c, -0.18), jump = cheer ? Math.abs(Math.sin(T * 9)) * 9 * S : 0, bob = sad ? 3 * S : Math.sin(T * 3) * 1.2 * S;
+  const nx = nozzleX(S), ny = nozzleY(S) - jump, sd = seal.side;
+  // 호스: 물탱크에서 노즐까지
+  ctx.beginPath(); ctx.moveTo(x - 74 * S, foot - 8 * S); ctx.bezierCurveTo(x - 40 * S, foot + 8 * S, x + 52 * S * sd, foot + 4 * S, sad ? x + sd * 30 * S : nx, sad ? foot - 12 * S : ny + 6 * S); stroke(shade(PAL.green, -0.65), 8 * S); stroke(shade(PAL.green, -0.3), 4.6 * S);
+  groundShadow(x, foot + 2 * S, 62 * S);
+  ctx.save(); ctx.translate(0, -jump);
+  const wag = Math.sin(T * (cheer ? 14 : spray ? 8 : 4)) * 0.3; // 꼬리
+  ctx.save(); ctx.translate(x - sd * 20 * S, foot - 6 * S); ctx.rotate(-sd * 0.35 + wag); ell(-sd * 13 * S, -3 * S, 13 * S, 6 * S, dark, 2.5, sd * 0.45, line); ell(-sd * 12 * S, 4 * S, 12 * S, 5.5 * S, dark, 2.5, -sd * 0.25, line); ctx.restore();
+  beginSquash(x, foot, seal.sq); ctx.save(); ctx.translate(x, foot); ctx.rotate(sad ? 0 : seal.lean * 0.13); if (sad) ctx.scale(1.08, 0.9); ctx.translate(-x, -foot);
+  const by = foot - 27 * S, hy = foot - 54 * S + bob + (sad ? 5 * S : 0), hx = x + seal.lean * 5 * S;
+  blob(x, by, 27 * S, 28 * S, c, { line, outline: 2.6, highlight: false });
+  ell(x, by + 5 * S, 17 * S, 19 * S, PAL.cream, 0);
+  if (!cheer) ell(x - sd * 24 * S, foot - (sad ? 16 : 22) * S, 6.5 * S, 13 * S, dark, 2.4, sd * (sad ? 0.15 : 0.55), line); // 쉬는 팔
+  blob(hx, hy, 24 * S, 21 * S, c, { line, outline: 2.6 });
+  ell(hx - 6 * S, hy + 7 * S, 8.5 * S, 6.8 * S, PAL.cream, 0); ell(hx + 6 * S, hy + 7 * S, 8.5 * S, 6.8 * S, PAL.cream, 0); // 주둥이
+  ctx.globalAlpha = 0.6; ell(hx - 16 * S, hy + 4 * S, 4.6 * S, 3 * S, PAL.pink, 0); ell(hx + 16 * S, hy + 4 * S, 4.6 * S, 3 * S, PAL.pink, 0); ctx.globalAlpha = 1;
+  ctx.beginPath(); for (let k = -1; k <= 1; k += 2) for (let q = 0; q < 2; q++) { ctx.moveTo(hx + k * 12 * S, hy + (7 + q * 3) * S); ctx.lineTo(hx + k * 23 * S, hy + (5 + q * 6) * S); } stroke(line, 1.5);
+  const lk = clamp((aim.lx - L.sx) / (W * 0.25), -1, 1), ey = hy - 4 * S;
+  if (cheer) { ctx.beginPath(); for (let k = -1; k <= 1; k += 2) { ctx.moveTo(hx + (k * 9 - 4.5) * S, ey + 2 * S); ctx.quadraticCurveTo(hx + k * 9 * S, ey - 5 * S, hx + (k * 9 + 4.5) * S, ey + 2 * S); } stroke(COL.ink, 3 * S); }
+  else if (sad) {
+    ctx.beginPath(); for (let k = -1; k <= 1; k += 2) { ctx.moveTo(hx + (k * 9 - 4.5) * S, ey); ctx.quadraticCurveTo(hx + k * 9 * S, ey + 4 * S, hx + (k * 9 + 4.5) * S, ey + k * 0.5 * S); ctx.moveTo(hx + k * 5 * S, ey - 9 * S); ctx.lineTo(hx + k * 13 * S, ey - 6 * S); } stroke(COL.ink, 2.8 * S);
+    for (let k = -1; k <= 1; k += 2) { const q = (T * 0.9 + (k > 0 ? 0.5 : 0)) % 1; ctx.globalAlpha = 1 - q * 0.6; ell(hx + k * 11 * S, ey + (5 + q * 16) * S, 2.8 * S, 4 * S, PAL.sky, 1.5); } ctx.globalAlpha = 1;
+  } else {
+    eyes(hx, ey, 12.5 * S, lk, spray ? -0.8 : -0.4, blinkT > 3.25 ? 1 : 0, 18 * S);
+    if (spray) { ctx.beginPath(); ctx.moveTo(hx - 16 * S, ey - 9 * S); ctx.lineTo(hx - 5 * S, ey - 6 * S); ctx.moveTo(hx + 16 * S, ey - 9 * S); ctx.lineTo(hx + 5 * S, ey - 6 * S); stroke(COL.ink, 3 * S); } // 집중한 눈썹
+  }
+  ell(hx, hy + 3 * S, 4.4 * S, 3.2 * S, COL.ink, 0); ell(hx - 1.2 * S, hy + 2 * S, 1.3 * S, 0.9 * S, "#ffffff", 0);
+  ctx.beginPath();
+  if (cheer) { ctx.arc(hx, hy + 8 * S, 6 * S, 0, Math.PI); ctx.closePath(); ctx.fillStyle = COL.red; ctx.fill(); stroke(COL.ink, 1.8 * S); }
+  else if (sad) { ctx.arc(hx, hy + 14 * S, 4.5 * S, Math.PI + 0.3, TAU - 0.3); stroke(COL.ink, 2 * S); }
+  else if (spray) ell(hx, hy + 11 * S, 2.8 * S, 3.2 * S, COL.red, 1.8, 0, COL.ink);
+  else { ctx.arc(hx - 3.5 * S, hy + 8 * S, 3.5 * S, 0.1, Math.PI - 0.4); ctx.moveTo(hx + 7 * S, hy + 8.4 * S); ctx.arc(hx + 3.5 * S, hy + 8 * S, 3.5 * S, 0.1, Math.PI - 0.1); stroke(COL.ink, 1.8 * S); }
+  // 노란 밀짚모자
+  const ty = hy - 15 * S, tilt = sad ? 0.16 : seal.lean * 0.08;
+  ctx.save(); ctx.translate(hx, ty); ctx.rotate(tilt);
+  ell(0, 0, 29 * S, 7.5 * S, shade(PAL.yellow, -0.12), 2.6, 0, shade(PAL.yellow, -0.6));
+  ctx.beginPath(); ctx.moveTo(-16 * S, 0); ctx.bezierCurveTo(-17 * S, -21 * S, 17 * S, -21 * S, 16 * S, 0); ctx.quadraticCurveTo(0, 5 * S, -16 * S, 0); ctx.fillStyle = PAL.yellow; ctx.fill(); stroke(shade(PAL.yellow, -0.6), 2.6);
+  ctx.beginPath(); ctx.moveTo(-15 * S, -3 * S); ctx.quadraticCurveTo(0, 2 * S, 15 * S, -3 * S); stroke(PAL.pink, 5 * S);
+  ctx.globalAlpha = 0.6; ell(-6 * S, -12 * S, 5 * S, 2 * S, "#ffffff", 0, -0.4); ctx.globalAlpha = 1;
+  for (let i = 0; i < 5; i++) { const a = i * TAU / 5 - 0.3; ell(13 * S + Math.cos(a) * 3.6 * S, -5 * S + Math.sin(a) * 3.6 * S, 2.7 * S, 2.7 * S, PAL.cream, 1, 0, shade(PAL.pink, -0.4)); } ell(13 * S, -5 * S, 2.2 * S, 2.2 * S, COL.orange, 0);
+  ctx.restore();
+  if (cheer) for (let k = -1; k <= 1; k += 2) ell(x + k * 29 * S, foot - 52 * S + Math.sin(T * 18) * 3 * S, 6.5 * S, 15 * S, dark, 2.4, k * 0.5, line); // 두 팔 번쩍
+  if (sad) for (let i = 0; i < 3; i++) { const q = (T * 0.7 + i / 3) % 1; ctx.globalAlpha = 1 - q; ell(x + (i - 1) * 21 * S, foot - (40 - q * 34) * S, 2.4 * S, 4 * S, COL.water, 1); } // 젖은 물방울
+  ctx.globalAlpha = 1; ctx.restore(); ctx.restore(); ctx.restore();
+  // 노즐 든 팔
+  const gx = sad ? x + sd * 30 * S : nx, gy = sad ? foot - 12 * S : ny, ang = sad ? sd * 1.9 : Math.atan2(aim.lx - nx, Math.max(30, ny - aim.ly) + 60 * S);
+  if (!cheer) { ctx.beginPath(); ctx.moveTo(x + sd * 18 * S, foot - (sad ? 30 : 37) * S); ctx.quadraticCurveTo(x + sd * 29 * S, foot - (sad ? 26 : 32) * S, gx, gy + 5 * S); stroke(line, 15 * S); stroke(dark, 10 * S); }
+  ctx.save(); ctx.translate(gx, gy); ctx.rotate(ang);
+  rrect(-4.5 * S, -8 * S, 9 * S, 17 * S, 3 * S, PAL.pink, { outline: 2 }); rrect(-7.5 * S, -13 * S, 15 * S, 7 * S, 3 * S, PAL.yellow, { outline: 2 });
+  ctx.restore();
+}
+const DASH = [10, 12], NODASH = [];
+function drawStream() {
+  if (!stream.on || stream.b <= stream.a) return;
+  const S = L.S, x0 = nozzleX(S), y0 = nozzleY(S) - 8 * S, x2 = aim.lx, y2 = aim.ly, a = stream.a, b = stream.b, w = (8.5 + 3.5 * ups.wide) * S;
+  const x1 = (x0 + x2) / 2 - wind.v * L.colW * 0.9, y1 = Math.min(y0, y2) - 44 * S - Math.abs(x2 - x0) * 0.1;
+  const q = (t, p, c, d) => (1 - t) * (1 - t) * p + 2 * t * (1 - t) * c + t * t * d;
+  const sx = q(a, x0, x1, x2), sy = q(a, y0, y1, y2), ex = q(b, x0, x1, x2), ey = q(b, y0, y1, y2);
+  const m0 = (1 - a) * (1 - b), m1 = (1 - a) * b + a * (1 - b), m2 = a * b, cx = m0 * x0 + m1 * x1 + m2 * x2, cy = m0 * y0 + m1 * y1 + m2 * y2;
+  if (rainbowT > 0) {
+    const len = Math.hypot(ex - sx, ey - sy) || 1, ux = -(ey - sy) / len, uy = (ex - sx) / len; // 물줄기에 수직인 방향으로 색 띠를 나란히 놓아요
+    ctx.beginPath(); ctx.moveTo(sx, sy); ctx.quadraticCurveTo(cx, cy, ex, ey); stroke("#ffffff", w * 2.4 + 3 * S);
+    for (let i = 0; i < 6; i++) { const ox = ux * (i - 2.5) * w * 0.4, oy = uy * (i - 2.5) * w * 0.4; ctx.beginPath(); ctx.moveTo(sx + ox * 0.5, sy + oy * 0.5); ctx.quadraticCurveTo(cx + ox, cy + oy, ex + ox, ey + oy); stroke(RAINBOW[i], w * 0.5); }
+  } else {
+    ctx.beginPath(); ctx.moveTo(sx, sy); ctx.quadraticCurveTo(cx, cy, ex, ey);
+    stroke(shade(PAL.sky, -0.38), w + 5 * S); stroke(PAL.sky, w + 1.5 * S); stroke(COL.water, w * 0.55);
+  }
+  ctx.setLineDash(DASH); ctx.lineDashOffset = -T * 260; ctx.globalAlpha = rainbowT > 0 ? 0.45 : 0.85; ctx.beginPath(); ctx.moveTo(sx, sy); ctx.quadraticCurveTo(cx, cy, ex, ey); stroke("#ffffff", w * 0.24); ctx.setLineDash(NODASH); ctx.globalAlpha = 1;
+  if (b >= 1) { // 물이 튀는 자리
+    if (ups.wide) for (let k = -1; k <= 1; k += 2) { ctx.beginPath(); ctx.moveTo(ex, ey - 6 * S); ctx.quadraticCurveTo(ex + k * L.colW * 0.5, ey - 34 * S, ex + k * L.colW * 0.92, ey + 8 * S); ctx.globalAlpha = 0.8; stroke(COL.water, (2 + ups.wide) * S); ctx.globalAlpha = 1; }
+    const p = (T * 3.5) % 1; ctx.globalAlpha = 1 - p; ell(ex, ey + 4 * S, (10 + 24 * p) * S, (5 + 10 * p) * S, "", 3 * S, 0, "#ffffff"); ctx.globalAlpha = 0.9; ell(ex, ey, 9 * S, 7 * S, COL.water, 0); ctx.globalAlpha = 1;
+  }
+}
+function drawDrop(S) {
+  if (drop.st === "off" || (drop.st === "land" && drop.t > 5 && Math.sin(drop.t * 18) > 0.3)) return;
+  const x = px(drop.u) + (drop.st === "fall" ? Math.sin(drop.t * 3) * 8 * S : 0), y = dropY();
+  if (drop.st === "fall") { // 나뭇잎 낙하산
+    ctx.beginPath(); ctx.moveTo(x - 15 * S, y - 32 * S); ctx.lineTo(x, y - 12 * S); ctx.lineTo(x + 15 * S, y - 32 * S); stroke(shade(PAL.soil, -0.2), 1.8);
+    ctx.beginPath(); ctx.moveTo(x - 20 * S, y - 30 * S); ctx.quadraticCurveTo(x, y - 58 * S, x + 20 * S, y - 30 * S); ctx.quadraticCurveTo(x, y - 38 * S, x - 20 * S, y - 30 * S); ctx.fillStyle = PAL.green; ctx.fill(); stroke(shade(PAL.green, -0.55), 2.2);
+  } else groundShadow(x, py(drop.v) + 2 * S, 26 * S);
+  ctx.globalAlpha = 0.3 + 0.15 * Math.sin(T * 6); ell(x, y, 22 * S, 22 * S, "#ffffff", 0); ctx.globalAlpha = 1;
+  ctx.beginPath(); ctx.moveTo(x, y - 18 * S); ctx.bezierCurveTo(x + 5 * S, y - 8 * S, x + 13 * S, y - 3 * S, x + 13 * S, y + 4 * S); ctx.arc(x, y + 4 * S, 13 * S, 0, Math.PI); ctx.bezierCurveTo(x - 13 * S, y - 3 * S, x - 5 * S, y - 8 * S, x, y - 18 * S); ctx.closePath();
+  ctx.fillStyle = PAL.sky; ctx.fill(); stroke(shade(PAL.sky, -0.55), 2.4); ell(x - 5 * S, y - 1 * S, 2.6 * S, 4.4 * S, "#ffffff", 0, 0.4);
+  ctx.fillStyle = COL.ink; ctx.beginPath(); circ(x - 4 * S, y + 4 * S, 1.6 * S); circ(x + 4 * S, y + 4 * S, 1.6 * S); ctx.fill(); ctx.beginPath(); ctx.arc(x, y + 6 * S, 3 * S, 0.3, Math.PI - 0.3); stroke(COL.ink, 1.5);
+}
+function drawGauges(S) { // 물을 주는 꽃은 눈금을 위로 크게 올려서 손가락에 안 가려요
+  for (const f of flowers) {
+    if (f.st !== "live") continue;
+    const big = f.hit > 0 && finger.down, w = (big ? 50 : 38) * S, h = Math.max(6, (big ? 10 : 7) * S), x = px(f.i), y = headY(f) - (big ? 50 : f.leak ? 37 : 35) * S, q = clamp(f.g, 0, 1), danger = q < 0.25;
+    rrectPath(x - w / 2 - 2, y - 2, w + 4, h + 4, h); ctx.fillStyle = danger && Math.sin(T * 14) > 0 ? COL.red : COL.ink; ctx.fill();
+    if (q > 0.03) { rrectPath(x - w / 2, y, w * q, h, h / 2); ctx.fillStyle = danger ? PAL.pink : q < 0.5 ? PAL.yellow : f.hit > 0 ? shade(PAL.sky, 0.3) : PAL.sky; ctx.fill(); }
+    if (f.sun) { ell(x - w / 2 - 7 * S, y + h / 2, 5 * S, 5 * S, PAL.yellow, 1.6, 0, COL.red); }
+    if (f.pull > 0) { // 뽑히는 중
+      const R = 27 * S, cy = headY(f) - 4 * S; ctx.beginPath(); ctx.arc(x, cy, R, -TAU / 4, -TAU / 4 + TAU * f.pull); stroke(COL.red, 5 * S);
+      textOutline("!", x + 24 * S, cy - 20 * S, Math.max(20, 24 * S), PAL.yellow, COL.red);
+    }
+  }
+}
+function drawReticle(S) {
+  if (phase !== "play") return;
+  const hit = aim.kind !== "", x = aim.lx, y = aim.ly, R = (hit ? 27 + Math.sin(T * 8) * 1.5 : 20) * S;
+  if (Math.abs(wind.v) > 0.1 && mode === "ptr" && finger.down) { ctx.setLineDash(DASH); ctx.beginPath(); ctx.moveTo(finger.x, finger.y); ctx.lineTo(x, y); ctx.globalAlpha = 0.6; stroke("#ffffff", 2.5); ctx.globalAlpha = 1; ctx.setLineDash(NODASH); }
+  for (let pass = 0; pass < 2; pass++) {
+    ctx.beginPath(); for (let i = 0; i < 4; i++) { const a = i * TAU / 4 + T * 0.8; ctx.moveTo(x + Math.cos(a) * R, y + Math.sin(a) * R); ctx.arc(x, y, R, a, a + 0.95); }
+    stroke(pass ? (hit ? PAL.yellow : "#ffffff") : COL.ink, pass ? 3 * S : 6 * S);
+  }
+}
+function drawPetals() {
+  for (const p of petals) if (p.life > 0) { ctx.globalAlpha = Math.min(1, p.life * 2); ell(p.x, p.y, 7 * p.s, 4.2 * p.s, p.col, 1.2, p.r); }
+  ctx.globalAlpha = 1;
+}
+
+// 깊이(발밑 높이) 순서대로 그려요. 목록은 한 번 만들어 다시 써요
+const order = []; for (let i = 0; i < 14; i++) order.push({ y: 0, k: 0, o: null });
+let orderN = 0;
+function put(y, k, o) { let i = orderN++; const e = order[i]; e.y = y; e.k = k; e.o = o; while (i > 0 && order[i - 1].y > y) { order[i] = order[i - 1]; i--; } order[i] = e; }
+function drawField() {
+  const S = L.S; orderN = 0;
+  drawBeds();
+  for (const f of flowers) if (f.st !== "off") put(py(ROW[f.i]), 0, f);
+  for (const s of snails) if (s.st !== "off") put(py(s.v) + 1, 1, s);
+  if (boss.on) put(py(boss.v) + 4 * S, 2, boss);
+  if (drop.st !== "off") put(py(drop.v) + 2, 3, drop);
+  for (let i = 0; i < orderN; i++) {
+    const e = order[i];
+    if (e.k === 0) { const x = px(e.o.i), y = py(ROW[e.o.i]); drawFlower(e.o, x, y, S); drawWeed(e.o, x, y, S); }
+    else if (e.k === 1) drawSnail(e.o, S); else if (e.k === 2) drawBoss(S); else drawDrop(S);
+  }
+  drawSun(); drawWind(); drawGauges(S);
+  drawTank(L.sx - 78 * S, L.sy, S);
+  const over = state === "over" || phase === "fail";
+  if (seal.cheer > 0 && !seal.spray && !over) { drawStream(); drawSeal("cheer"); }
+  else { drawSeal(over ? (record && state === "over" ? "cheer" : "sad") : seal.spray ? "spray" : "idle"); drawStream(); }
+  if (state === "play") drawReticle(S);
+  drawPetals();
+}
+
+/* ===== 시작·점수판·강화·결과 화면 ===== */
+const TX = [0.12, 0.3, 0.7, 0.88], TV = [0.4, 1, 0.85, 0.3], titleF = [];
+for (let i = 0; i < 4; i++) titleF.push({ i, st: "live", g: 0.2, t: 0, col: [PAL.pink, PAL.sky, COL.orange, COL.purple][i], dir: i % 2 ? 1 : -1, leak: false, weed: 0, hit: 0, eat: 0, pull: 0, sq: squash() });
+let titleT = 0;
+function titleY() { const h = fitSize(170), w = Math.min(W - 32, 440); return Math.max(H * (L.low ? 0.36 : 0.31), ((W - w) / 2 < 64 ? 60 : 24) + h / 2); }
+function titleFlowerY(i) { const top = titleY() + fitSize(170) / 2 + 34 + 74 * L.S; return top > L.sy - 8 ? L.sy - 4 * TV[i] : lerp(Math.max(top, H * 0.55), L.sy - 14 * L.S, TV[i]); }
+function updateTitle(dt) { // 시작 장면: 노라라가 꽃에 차례로 물을 줘요
+  titleT += dt; const c = titleT % 9.5, S = L.S; let cur = -1;
+  for (let i = 0; i < 4; i++) {
+    const f = titleF[i], s = 0.7 + [1, 2, 0, 3][i] * 1.6, was = f.st; f.sq.update(dt);
+    f.g = c < s ? 0.18 : Math.min(1, 0.18 + (c - s) * 0.75); f.st = f.g >= 1 ? "bloom" : "live"; f.t = c > 9.2 ? 1.25 + (c - 9.2) * 0.8 : 0;
+    if (c >= s - 0.25 && c < s + 1.12) cur = i;
+    if (was === "live" && f.st === "bloom") { f.sq.kick(0.5); const x = W * TX[i], y = titleFlowerY(i) - 44 * S; burst(x, y, PAL.yellow, 10, 170); for (let k = 0; k < 5; k++) petal(x, y, f.col); }
+  }
+  const tx = cur >= 0 ? W * TX[cur] : L.sx + 40, ty = cur >= 0 ? titleFlowerY(cur) - 42 * S : L.sy - 120 * S, k = 1 - Math.exp(-10 * dt);
+  if (titleT < 0.05) { aim.lx = tx; aim.ly = ty; }
+  aim.lx += (tx - aim.lx) * k; aim.ly += (ty - aim.ly) * k;
+  const on = cur >= 0 && c >= 0.7 + [1, 2, 0, 3][cur] * 1.6 - 0.05, ax = clamp((aim.lx - L.sx) / (W * 0.4), -1, 1);
+  stream.on = on; stream.a = 0; stream.b = on ? Math.min(1, stream.b + dt / 0.12) : 0; seal.spray = on;
+  seal.side = lerp(seal.side, ax < 0 ? -1 : 1, Math.min(1, dt * 12)); seal.lean = lerp(seal.lean, ax, Math.min(1, dt * 8)); camX = lerp(camX, aim.lx - W / 2, dt * 2);
+  if (on && stream.b >= 1 && Math.random() < dt * 20) burst(aim.lx, aim.ly, COL.water, 2, 120);
+}
+function drawTitleScene() {
+  const S = L.S; stage = 0;
+  for (let k = 0; k < 2; k++) for (let i = 0; i < 4; i++) if ((TV[i] > 0.5) === (k === 1)) {
+    const x = W * TX[i], y = titleFlowerY(i); ell(x, y + 3 * S, 25 * S, 9 * S, shade(PAL.soil, -0.15), 2); ell(x, y + 1 * S, 21 * S, 6.5 * S, PAL.soil, 0); drawFlower(titleF[i], x, y, S);
+  }
+  const c = titleT % 9.5; drawTank(L.sx - 78 * S, L.sy, S); drawSeal(c > 7.2 ? "cheer" : seal.spray ? "spray" : "idle"); drawStream(); drawPetals();
+}
+function drawTitleCard() {
+  const y = titleY(), h = fitSize(170);
+  ctx.fillStyle = "rgba(20,20,32,.5)"; ctx.fillRect(0, y - h / 2 - 12, W, h + 46);
+  drawTitle("쏴아~ 노라라 꽃밭 물주기", W < 400 ? "누르고 있으면 물이 나가요" : "누르고 있으면 그 자리로 물이 나가요", y);
+  text(W < 400 ? "키보드: ← → 겨냥, 스페이스 물 뿌리기" : "키보드: ← → 겨냥, 스페이스 누르는 동안 물 뿌리기", W / 2, y + h / 2 + 18, W < 400 ? 14 : fitSize(16), "center", "bold", PAL.cream);
+}
+function heartFlower(x, y, r, dead) { // 남은 꽃 표시 (시들면 갈색)
+  const c = dead ? COL.dry : PAL.pink;
+  for (let i = 0; i < 5; i++) { const a = i * TAU / 5 - TAU / 4; ell(x + Math.cos(a) * r * 0.62, y + Math.sin(a) * r * 0.62, r * 0.5, r * 0.46, c, 1.4, a); }
+  ell(x, y, r * 0.42, r * 0.42, dead ? shade(COL.dry, -0.3) : PAL.yellow, 1.4);
+  if (dead) { ctx.beginPath(); ctx.moveTo(x - r * 0.8, y + r * 0.8); ctx.lineTo(x + r * 0.8, y - r * 0.8); stroke(COL.red, 3); }
+}
+function drawHud() {
+  const low = L.low, st = STAGES[stage], y1 = 28;
+  ctx.globalAlpha = 0.28; ctx.fillStyle = COL.ink; ctx.fillRect(0, 0, W, L.hud); ctx.globalAlpha = 1;
+  textOutline(`${score}점`, 14, y1, low ? 19 : 23, "#ffffff", COL.ink, "left");
+  for (let i = 0; i < MAX_WILT; i++) heartFlower(W - 74 - (MAX_WILT - 1 - i) * 27, y1, 11, i >= MAX_WILT - wilted);
+  const bx = low ? 124 : 14, by = low ? 17 : 56, bw = low ? W - 124 - 152 : Math.min(W - 28, 460), bh = 22; // 낮은 화면은 한 줄
+  let q = 0, label = "", c = PAL.green;
+  if (boss.on) { q = (boss.hp - boss.cool / COOL_SEC) / BOSS_HP; label = `두더지 대장 ${boss.hp}/${BOSS_HP}`; c = COL.orange; }
+  else if (stage === 3) { q = clamp(evT / 14, 0, 1); c = PAL.yellow; label = evA < 0 ? `무지개 밭 ${cnt}송이` : `${lap()}바퀴 · ${EVENTS[evA].s}${evB >= 0 ? " + " + EVENTS[evB].s : ""}`; }
+  else { q = Math.min(1, cnt / st.goal); label = `${st.name} ${cnt}/${st.goal}`; }
+  rrectPath(bx, by, bw, bh, 11); ctx.fillStyle = COL.ink; ctx.fill();
+  if (q > 0.02) { ctx.save(); rrectPath(bx, by, bw, bh, 11); ctx.clip(); ctx.fillStyle = c; ctx.fillRect(bx, by, bw * q, bh); ctx.fillStyle = shade(c, 0.35); ctx.fillRect(bx, by + 2, bw * q, 4); ctx.restore(); }
+  rrectPath(bx, by, bw, bh, 11); ctx.lineWidth = 2.5; ctx.strokeStyle = PAL.cream; ctx.stroke();
+  ctx.font = `bold 14px ${FONT}`;
+  if (stage === 3 && evA >= 0 && ctx.measureText(`${label} · ${cnt}송이`).width < bw - 12) label += ` · ${cnt}송이`; // 좁으면 송이 수는 빼요
+  textOutline(label, bx + bw / 2, by + bh / 2 + 1, 14, "#ffffff", COL.ink);
+  // 콤보와 무지개 타임은 점수판 바로 아래
+  const cy = L.hud + 16;
+  if (rainbowT > 0) {
+    const w = Math.min(230, W - 28); rrectPath(W / 2 - w / 2, cy - 12, w, 26, 13); ctx.fillStyle = RAINBOW[Math.floor(T * 9) % 6]; ctx.fill(); ctx.lineWidth = 2.5; ctx.strokeStyle = PAL.cream; ctx.stroke();
+    textOutline(`무지개 타임! 점수 2배 ${Math.ceil(rainbowT)}`, W / 2, cy + 1, 15, "#ffffff", COL.ink);
+  } else if (combo >= 2) {
+    textOutline(`콤보 ${combo}`, 14, cy, 17 + Math.min(4, combo * 0.3), combo % 10 >= 7 ? PAL.yellow : "#ffffff", COL.ink, "left");
+    ctx.fillStyle = COL.ink; ctx.fillRect(14, cy + 13, 64, 5); ctx.fillStyle = PAL.pink; ctx.fillRect(15, cy + 14, 62 * clamp(comboT / COMBO_SEC, 0, 1), 3);
+  }
+  if (Math.abs(wind.v) > 0.1) textOutline(wind.v > 0 ? "바람 →" : "← 바람", W - 14, cy, 16, "#ffffff", COL.ink, "right");
+}
+function drawTip() { // 첫 꽃이 필 때까지 어디를 눌러야 하는지 알려줘요
+  if (total > 0 || phase !== "play" || stage !== 0 || director.bannerT > 0.3) return;
+  let f = null; for (const q of flowers) if (q.st === "live" && (!f || q.g > f.g)) f = q;
+  if (!f) return;
+  const S = L.S, x = px(f.i), y = py(ROW[f.i]) + 26 * S + Math.sin(T * 6) * 4, s = mode === "key" ? "← →로 겨냥하고 스페이스!" : "여기를 꾹 누르고 있어요!";
+  ctx.beginPath(); ctx.moveTo(x, y - 10 * S); ctx.lineTo(x - 11, y + 8); ctx.lineTo(x + 11, y + 8); ctx.closePath(); ctx.fillStyle = PAL.yellow; ctx.fill(); stroke(COL.ink, 2.5);
+  const w = 196, tx = clamp(x, w / 2 + 8, W - w / 2 - 8); rrectPath(tx - w / 2, y + 8, w, 28, 14); ctx.fillStyle = PAL.cream; ctx.fill(); stroke(COL.ink, 2.5); text(s, tx, y + 23, 15, "center", "bold", COL.ink);
+}
+function drawUpIcon(k, x, y, r, col) {
+  ell(x, y, r, r, shade(col, 0.45), 2.5, 0, shade(col, -0.5));
+  if (k === "tank") { rrect(x - r * 0.42, y - r * 0.55, r * 0.84, r * 1.1, r * 0.18, PAL.sky, { outline: 2 }); for (let i = 0; i < 2; i++) rrect(x - r * 0.48, y - r * (0.38 - i * 0.62), r * 0.96, r * 0.14, 2, PAL.yellow, { outline: 1.2 }); }
+  else if (k === "wide") { for (let i = -1; i <= 1; i++) { ctx.beginPath(); ctx.moveTo(x, y + r * 0.6); ctx.quadraticCurveTo(x + i * r * 0.15, y - r * 0.3, x + i * r * 0.55, y - r * (i ? 0.3 : 0.6)); stroke(shade(PAL.sky, -0.4), r * 0.28); stroke(PAL.sky, r * 0.17); } }
+  else if (k === "fast") { ctx.beginPath(); ctx.moveTo(x + r * 0.15, y - r * 0.65); ctx.lineTo(x - r * 0.4, y + r * 0.1); ctx.lineTo(x - r * 0.02, y + r * 0.1); ctx.lineTo(x - r * 0.15, y + r * 0.65); ctx.lineTo(x + r * 0.42, y - r * 0.12); ctx.lineTo(x + r * 0.04, y - r * 0.12); ctx.closePath(); ctx.fillStyle = PAL.yellow; ctx.fill(); stroke(shade(PAL.yellow, -0.6), 2.5); }
+  else { rrect(x - r * 0.45, y - r * 0.4, r * 0.9, r * 0.95, r * 0.2, PAL.cream, { outline: 2, line: shade(PAL.soil, -0.2) }); for (let i = 0; i < 5; i++) { const a = i * TAU / 5 - TAU / 4; ell(x + Math.cos(a) * r * 0.2, y + r * 0.12 + Math.sin(a) * r * 0.2, r * 0.14, r * 0.14, PAL.pink, 1); } ell(x, y + r * 0.12, r * 0.11, r * 0.11, PAL.yellow, 0); ctx.beginPath(); ctx.moveTo(x - r * 0.3, y - r * 0.42); ctx.lineTo(x + r * 0.3, y - r * 0.42); stroke(PAL.green, r * 0.14); }
+}
+function drawCards() {
+  ctx.fillStyle = "rgba(20,20,32,.62)"; ctx.fillRect(0, 0, W, H);
+  const top = cardRect(0).y, a = ease.outBack(clamp((12 - cardT) / 0.35, 0, 1));
+  textOutline("강화를 하나 골라요", W / 2, top - 28, fitSize(24), PAL.yellow, COL.ink);
+  for (let i = 0; i < 3; i++) {
+    const r = cardRect(i), u = UPS[cards[i]], sel = i === cardSel, y = r.y + (1 - a) * 60 * (i + 1);
+    panel(r.x, y, r.w, r.h, sel ? PAL.cream : shade(PAL.soil, 0.78), { line: sel ? PAL.yellow : shade(PAL.soil, 0.1) });
+    if (sel) { rrectPath(r.x - 3, y - 3, r.w + 6, r.h + 6, 20); ctx.lineWidth = 4; ctx.strokeStyle = PAL.yellow; ctx.stroke(); }
+    const lv = ups[u.k], tag = lv ? `${u.name} ${lv + 1}` : u.name;
+    if (r.row) {
+      drawUpIcon(u.k, r.x + 46, y + r.h / 2, Math.min(28, r.h * 0.34), u.col);
+      text(tag, r.x + 88, y + r.h * 0.34, 18, "left", "bold", COL.ink); text(`${u.a} ${u.b}`, r.x + 88, y + r.h * 0.67, 15, "left", "normal", shade(PAL.soil, -0.2));
+    } else {
+      const ir = Math.min(34, r.h * 0.19); drawUpIcon(u.k, r.x + r.w / 2, y + 14 + ir, ir, u.col);
+      text(tag, r.x + r.w / 2, y + r.h * 0.57, 18, "center", "bold", COL.ink); text(u.a, r.x + r.w / 2, y + r.h * 0.74, 15, "center", "normal", shade(PAL.soil, -0.2)); text(u.b, r.x + r.w / 2, y + r.h * 0.74 + 20, 15, "center", "normal", shade(PAL.soil, -0.2));
+    }
+  }
+  const last = cardRect(2); text(W < 400 ? `탭하거나 ← → 스페이스 (${Math.ceil(Math.max(0, cardT))}초)` : `탭하거나 ← →로 고르고 스페이스 (${Math.ceil(Math.max(0, cardT))}초 뒤 자동)`, W / 2, last.y + last.h + 26, 15, "center", "bold", PAL.cream);
+}
+function drawResult() {
+  const name = `${stage + 1}. ${STAGES[stage].name}${stage === 3 ? ` ${lap()}바퀴` : ""}`;
+  drawOver(score, best, L.low ? [`도달 스테이지 ${name}`, `살린 꽃 ${total}송이 · 최고 콤보 ${maxCombo}`] : [`도달 스테이지 ${name}`, `살린 꽃 ${total}송이`, `최고 콤보 ${maxCombo}`], "꽃 3송이가 시들었어요");
+  if (record) { // 신기록 반짝 띠
+    const h = fitSize(150) + (L.low ? 2 : 3) * fitSize(24), y = (H - h) / 2 - 27, w = 190, p = 1 + 0.04 * Math.sin(T * 8);
+    ctx.save(); ctx.translate(W / 2, y); ctx.scale(p, p);
+    rrectPath(-w / 2, -18, w, 36, 18); ctx.fillStyle = RAINBOW[Math.floor(T * 5) % 6]; ctx.fill(); ctx.lineWidth = 3; ctx.strokeStyle = PAL.cream; ctx.stroke();
+    textOutline("신기록이에요!", 0, 1, 20, "#ffffff", COL.ink); ctx.restore();
+    for (let i = 0; i < 4; i++) { const a = T * 3 + i * 1.6, r = 3 + 2 * Math.sin(T * 7 + i * 2); ell(W / 2 + Math.cos(a) * 112, y + Math.sin(a * 1.3) * 14, r, r, PAL.yellow, 0); }
+  }
+}
+function draw() {
+  if (L.w !== W || L.h !== H) layout();
+  if (state === "title") stage = 0;
+  beginShake(); drawScene();
+  if (state === "title") drawTitleScene(); else drawField();
+  endShake();
+  drawFx();
+  if (state === "play" && phase !== "card") { drawTip(); drawDirector(); drawHud(); }
+  if (state === "play" && phase === "card") { drawCards(); if (director.flashT > 0 && director.bannerT <= 0) drawDirector(); }
+  if (state === "title") drawTitleCard();
+  if (state === "over") drawResult();
+}
+
+// 검수용 손잡이: 1~4는 스테이지, 5는 3스테이지 끝 보스예요. 화면에는 영향이 없어요.
+window.__studio = {
+  info: () => ({ state, stage: stage + 1, stages: STAGES.length, score, phase, blooms: cnt, total, wilted, combo, time: Math.round(runT), boss: boss.on ? boss.hp : 0, lap: stage === 3 ? lap() : 0, event: stage === 3 && evA >= 0 ? EVENTS[evA].k + (evB >= 0 ? "+" + EVENTS[evB].k : "") : "" }),
+  stage: (n) => { if (state !== "play") startGame(); if (n === 5) { goStage(2); cnt = STAGES[2].goal; bossStart(); } else goStage(clamp(n - 1, 0, 3)); },
+};
+// ---- 여기까지 ----
+
+function text(s, x, y, size, align = "center", weight = "normal", color = "#fff") {
+  ctx.fillStyle = color; ctx.textAlign = align; ctx.textBaseline = "middle";
+  ctx.font = `${weight} ${size}px -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "Malgun Gothic", sans-serif`;
+  ctx.fillText(s, x, y);
+}
+
+/* ===== 메인 루프 (프레임 사이 시간이 길어져도 한 번에 0.05초까지만 진행) ===== */
+let last = performance.now();
+function loop(now) {
+  const dt = Math.min(0.05, (now - last) / 1000);
+  last = now;
+  // iframe 크기가 늦게 잡히면 resize 이벤트가 안 올 수 있어서 매 프레임 확인해요
+  if (window.innerWidth !== W || window.innerHeight !== H) resize();
+  update(dt);
+  draw();
+  music.update();
+  requestAnimationFrame(loop);
+}
+requestAnimationFrame(loop);
+</script>
+</body>
+</html>
