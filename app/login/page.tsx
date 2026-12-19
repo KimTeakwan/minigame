@@ -17,7 +17,7 @@ export default async function LoginPage({ searchParams }: { searchParams: Search
   return (
     <div className="mx-auto flex w-full max-w-[420px] flex-col gap-6 py-6">
       <div className="flex flex-col gap-2 text-center">
-        <h1 className="m-0 font-display text-[34px] font-normal">[사이트 이름]</h1>
+        <h1 className="m-0 font-display text-[34px] font-normal">미니게임천국</h1>
         <p className="m-0 text-muted">AI로 만든 미니게임을 올리고 같이 노는 곳. 게임을 하려면 가입이 필요해요.</p>
       </div>
       {error && (

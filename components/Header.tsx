@@ -32,7 +32,7 @@ export default async function Header() {
     <header className="border-b border-line bg-surface">
       <div className="mx-auto flex max-w-[1248px] flex-wrap items-center gap-4 px-6 py-3">
         <Link href="/" className="font-display text-[26px] leading-none text-ink no-underline">
-          [사이트 이름]
+          미니게임천국
         </Link>
         {user && liveCount > 0 && (
           <span className="inline-flex items-center gap-1.5 text-[13px] font-bold text-[#15803d]">

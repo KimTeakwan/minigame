@@ -12,7 +12,7 @@ export default function Footer() {
   return (
     <footer className="border-t border-line bg-surface">
       <div className="mx-auto flex max-w-[1248px] flex-wrap items-center justify-between gap-4 px-6 py-6 text-[13px] text-muted">
-        <span>© [사이트 이름]</span>
+        <span>© 미니게임천국</span>
         <nav aria-label="사이트 정보" className="flex flex-wrap gap-4">
           {LINKS.map((l) => (
             <Link key={l.href} href={l.href} className="text-muted underline">

@@ -19,7 +19,7 @@ const blackHan = Black_Han_Sans({
 });
 
 export const metadata: Metadata = {
-  title: "[사이트 이름]",
+  title: "미니게임천국",
   description: "AI로 만든 미니게임을 올리고 같이 노는 곳",
 };
 
