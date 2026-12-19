@@ -22,7 +22,7 @@ export default async function UploadPage({ searchParams }: { searchParams: Searc
   if (!user) redirect("/login?next=/upload");
 
   const [profileRes, categoriesRes, todayRes, gameRes] = await Promise.all([
-    supabase.from("profiles").select("nickname,status,suspended_until").eq("id", user.id).single(),
+    supabase.from("profiles").select("nickname,status,suspended_until,role,is_official").eq("id", user.id).single(),
     supabase.from("categories").select("id,name").order("sort_order"),
     supabase
       .from("game_versions")
@@ -44,6 +44,8 @@ export default async function UploadPage({ searchParams }: { searchParams: Searc
     profile?.status === "banned" ||
     (profile?.status === "suspended" && profile.suspended_until && new Date(profile.suspended_until) > new Date());
   const todayCount = todayRes.count ?? 0;
+  // 운영자(공식 계정·관리자)는 하루 개수 제한이 없어요 (DB 함수 create_game_upload 와 같은 규칙)
+  const unlimited = profile?.role === "admin" || profile?.is_official === true;
 
   return (
     <div className="flex flex-col gap-5">
@@ -55,7 +57,7 @@ export default async function UploadPage({ searchParams }: { searchParams: Searc
         <span className="inline-flex h-9 items-center rounded-full border border-line bg-surface px-3.5 text-[13px] text-body">
           오늘 올린 게임
           <strong className="ml-1.5 text-ink">
-            {todayCount} / {DAILY_UPLOAD_LIMIT}
+            {todayCount} / {unlimited ? "제한 없음" : DAILY_UPLOAD_LIMIT}
           </strong>
         </span>
       </div>
@@ -66,7 +68,7 @@ export default async function UploadPage({ searchParams }: { searchParams: Searc
             ? "이용이 정지된 계정이라 게임을 올릴 수 없어요."
             : `업로드가 정지된 상태예요. ${new Date(profile!.suspended_until!).toLocaleDateString("ko-KR")}부터 다시 올릴 수 있어요.`}
         </p>
-      ) : todayCount >= DAILY_UPLOAD_LIMIT ? (
+      ) : !unlimited && todayCount >= DAILY_UPLOAD_LIMIT ? (
         <p className="m-0 rounded-xl border border-line bg-surface p-10 text-center text-body">
           오늘은 {DAILY_UPLOAD_LIMIT}개를 모두 올렸어요. 내일 다시 올려주세요.
         </p>

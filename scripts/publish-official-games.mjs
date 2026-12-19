@@ -1,7 +1,7 @@
 // 공식 게임 올리기
 // games/ 폴더에 있는데 아직 사이트에 없는 게임을 공식 계정으로 업로드해요.
 // 일반 회원과 똑같은 경로(create_game_upload → R2 업로드 → complete_game_upload)를 써서
-// 하루 5개 제한과 검수 워커 검사를 그대로 거쳐요. service_role 키는 쓰지 않아요.
+// 검수 워커 검사를 그대로 거쳐요. (공식 계정은 하루 개수 제한이 없어요.) service_role 키는 쓰지 않아요.
 //
 // GitHub Actions(.github/workflows/official-games.yml)가 main에 게임이 합쳐질 때와 매일 한 번 실행해요.
 // 직접 실행:  node --env-file=.env.local scripts/publish-official-games.mjs
