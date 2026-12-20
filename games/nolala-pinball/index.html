@@ -161,8 +161,7 @@ window.addEventListener("keydown", (e) => {
   onPress(e.code, 0, 0);
 });
 window.addEventListener("keyup", (e) => { held.delete(e.code); onRelease(e.code); });
-canvas.addEventListener("pointerdown", (e) => {
-  e.preventDefault();
+canvas.addEventListener("pointerdown", (e) => { // 여기서 preventDefault를 부르면 iframe이 키보드 포커스를 못 받아요. 스크롤·길게 누르기는 CSS가 막아요
   try { canvas.setPointerCapture(e.pointerId); } catch (err) { /* 이미 뗀 손가락 */ }
   const side = e.clientX < W / 2 ? "L" : "R";
   touches.set(e.pointerId, onPress("p" + e.pointerId, e.clientX, e.clientY) ? side : "-");
