@@ -502,6 +502,7 @@ function noise(dur = 0.15, vol = 0.1, when = 0, highpass = 800) {
   }
   const t = audio.currentTime + when, s = audio.createBufferSource(), f = audio.createBiquadFilter(), g = audio.createGain();
   s.buffer = noiseBuf; f.type = "highpass"; f.frequency.value = highpass;
+  g.gain.value = vol; // 예약 시각보다 한 샘플 먼저 시작하면 원래 크기로 튀어서 처음부터 맞춰 둬요
   g.gain.setValueAtTime(vol, t); g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
   s.connect(f).connect(g).connect(audio.destination); s.start(t); s.stop(t + dur);
 }
@@ -533,13 +534,14 @@ const music = {
     const sp = 60 / this.song.bpm / 4; // 한 칸 = 16분음표
     while (this.next < audio.currentTime + 0.12) {
       const i = this.step % this.song.steps, when = this.next - audio.currentTime, s = this.song;
-      if (s.bass && s.bass[i]) tone(midi(s.bass[i]), sp * (s.bassLen || 1.8), s.bassType || "triangle", 0.05, 0, when);
+      if (s.bass && s.bass[i]) tone(midi(s.bass[i]), sp * (s.bassLen || 1.8), s.bassType || "triangle", s.bassVol || 0.05, 0, when);
       if (s.lead && s.lead[i]) {
         tone(midi(s.lead[i]), sp * (s.leadLen || 0.9), s.type || "square", s.vol || 0.022, 0, when);
         if (s.organ) tone(midi(s.lead[i] + 12), sp * (s.leadLen || 0.9), "sine", s.vol * 0.5, 0, when); // 오르간처럼 한 옥타브 위를 겹쳐요
       }
-      if (s.chord && s.chord[i]) for (const n of s.chord[i]) tone(midi(n), sp * 2, "sine", 0.018, 0, when);
-      if (s.drum && s.drum[i]) noise(0.05, 0.045, when, s.drum[i] > 1 ? 4000 : 1200);
+      if (s.chord && s.chord[i]) for (const n of s.chord[i]) tone(midi(n), sp * (s.chordLen || 2), "sine", 0.018, 0, when);
+      if (s.drum && s.drum[i] === 3) tone(150, 0.14, "sine", 0.13, 48, when); // 3 = 큰북
+      else if (s.drum && s.drum[i]) noise(0.05, 0.045, when, s.drum[i] > 1 ? 4000 : 1200);
       this.step++; this.next += sp;
     }
   },
@@ -590,9 +592,22 @@ const SONG_BOSS = { // 곡3 보스 편곡: 북을 넣고 빠르게, 낮은 톱�
   bpm: 144, steps: 64, type: "sawtooth", vol: 0.017, leadLen: 0.8, bassLen: 0.9, bassType: "square",
   lead: NIGHT_LEAD.map((n, i) => (n ? n - (i % 16 < 8 ? 12 : 0) : i % 8 === 7 ? 70 : 0)),
   bass: NIGHT_BASS.map((n, i) => (i % 2 ? 0 : NIGHT_BASS[i - (i % 16)] - (i % 16 === 14 ? 1 : 0))),
-  drum: NIGHT_BASS.map((n, i) => (i % 8 === 0 || i % 16 === 6 ? 1 : i % 8 === 4 ? 2 : i % 16 === 15 ? 2 : 0)),
+  drum: NIGHT_BASS.map((n, i) => (i % 8 === 0 || i % 16 === 6 ? 3 : i % 8 === 4 ? 1 : i % 16 === 15 ? 2 : 0)),
 };
-const SONG_METEOR = { ...SONG_NIGHT, bpm: 108, vol: 0.042, bassLen: 3, drum: NIGHT_BASS.map((n, i) => (i % 16 === 0 ? 1 : i % 4 === 2 ? 2 : 0)) }; // 곡3 별똥별 편곡
+// 곡3 별똥별 편곡: 같은 화음 진행(가단조 네 마디)을 변주마다 베이스 높이·북·음색을 바꿔 연주해요. r: 마디의 밑음, j: 마디 안의 칸, q: 셋째 음
+const night = (fn) => NIGHT_BASS.map((_, i) => fn(NIGHT_BASS[i - (i % 16)], i % 16, i < 16 ? 3 : 4, i));
+const METEOR = [
+  { ...SONG_NIGHT, bpm: 108, vol: 0.042, bassLen: 3, drum: night((r, j) => (j === 0 ? 1 : j % 4 === 2 ? 2 : 0)) }, // 좁은 구멍: 잔잔한 아르페지오
+  { bpm: 112, steps: 64, type: "square", vol: 0.016, leadLen: 0.55, bassLen: 1.2, // 범퍼 줄: 한 옥타브 높은 베이스와 작은북 행진곡
+    lead: NIGHT_LEAD, bass: night((r, j) => (j % 4 ? 0 : j % 8 ? r + 19 : r + 12)), drum: night((r, j) => [3, 0, 0, 0, 1, 0, 1, 1, 3, 0, 0, 0, 1, 1, 1, 1][j]) },
+  { bpm: 104, steps: 64, type: "sine", organ: true, vol: 0.036, leadLen: 1.1, bassLen: 1, // 풍차 둘: 세 음씩 빙글빙글 도는 오르간, 통통 뛰는 베이스
+    lead: night((r, j, q, i) => r + 24 + [0, q, 7][i % 3]), bass: night((r, j) => (j % 4 === 0 ? r : j % 4 === 2 ? r + 12 : 0)), drum: night((r, j) => (j === 0 ? 3 : j % 4 === 2 ? 2 : 0)) },
+  { bpm: 92, steps: 64, type: "sine", vol: 0.045, leadLen: 5, bassLen: 13, bassType: "sine", bassVol: 0.055, chordLen: 8, // 자석 별 셋: 네 음 높여 길게 울리는 종소리와 화음
+    lead: NIGHT_LEAD.map((n, i) => (n && i % 4 === 0 ? n + 17 : 0)), bass: night((r, j) => (j ? 0 : r + 5)), chord: night((r, j, q) => (j % 8 ? 0 : [r + 17, r + 17 + q, r + 24])), drum: night((r, j) => (j === 0 ? 3 : j === 10 ? 2 : 0)) },
+  { bpm: 124, steps: 64, type: "square", vol: 0.018, leadLen: 0.7, bassLen: 0.8, bassType: "sawtooth", bassVol: 0.034, // 샛길 닫힘: 낮게 달리는 톱니 베이스와 네 박 큰북
+    lead: NIGHT_LEAD.map((n) => (n ? n - 5 : 0)), bass: night((r, j) => (j % 4 === 1 ? 0 : r - 5)), drum: night((r, j) => (j % 4 === 0 ? 3 : j % 4 === 2 ? 2 : j === 15 ? 1 : 0)) },
+];
+const meteorSong = () => ({ ...METEOR[variant], bpm: METEOR[variant].bpm + Math.min(56, lap * 7) }); // 바퀴마다 조금씩 빨라져요
 
 /* 판 데이터. b: 범퍼 [x, y, 반지름], t: 표적 [x, y] (벽에 반쯤 박힌 별 판), seg: 칸막이 [x1, y1, x2, y2], lane: 레인 감지 [x, y] */
 const WL = 17, WR = 345; // 벽에 붙은 표적의 x (벽 쪽으로 파묻어서 위에 구슬이 얹히지 않아요)
@@ -608,7 +623,7 @@ const STAGES = [
     seg: [[58, 176, 58, 306], [294, 150, 308, 204]], lane: [[35, 240], [326, 172]], mag: [[196, 226, 80]] },
   { name: "보스! 심술 문어 인형", sub: "문어를 8번 맞혀요", speed: 1.14, song: SONG_BOSS, theme: "#c04a8a", boss: true,
     b: [[72, 305, 22], [290, 305, 22]], t: [[WL, 215], [WR, 215], [181, 372]], seg: [], lane: [] },
-  { name: "4판 별똥별 끝없는 밤", sub: "15초마다 판이 바뀌어요", speed: 1.16, song: SONG_METEOR, theme: "#ffd84d", endless: true,
+  { name: "4판 별똥별 끝없는 밤", sub: "15초마다 판이 바뀌어요", speed: 1.16, song: METEOR[0], theme: "#ffd84d", endless: true,
     t: [[WL, 285], [WL, 375], [WR, 285], [WR, 375]], ...TOP_LANES },
 ];
 // 끝없는 구간의 변주 5가지 (15초마다 다음 것, 한 바퀴 돌 때마다 더 빨라지고 가운데 구멍이 넓어져요)
@@ -645,6 +660,7 @@ let stage = 0, lives = 3, demo = true, T = 0, playT = 0, acc = 0;
 let combo = 0, comboT = 0, maxCombo = 0, litTotal = 0, chain = 0, fever = 0, millHits = 0;
 let variant = 0, varT = 0, lap = 0, skyMix = 1, prevSky = null;
 let charging = null, charge = 0, readyT = 0, phaseT = 0, overT = 0, winT = 0, loseT = 0, hitCool = 0, clearFrom = { x: 0, y: 0 };
+let autoShot = false; // 저절로 나간 뒤 아직 아무것도 안 누른 구슬
 let picks = [], pickI = 0, pickT = 0, parallax = 0, octoDown = 0;
 const own = { big: 0, rail: 0, sticky: 0, gold: 0 };
 const dead = { x: 0, y: 0 }; // 빠진 구슬 자리 (실패 모습)
@@ -813,6 +829,7 @@ function unstick(b, dt) {
 /* ---------- 규칙 ---------- */
 const fmt = (n) => String(n).replace(/\B(?=(\d{3})+(?!\d))/g, ",");
 const COMBO_STEPS = [3, 6, 10, 15]; // 범퍼를 이만큼 이으면 x2, x3, x4, x5
+const comboTime = () => (own.sticky ? 5 : 3) * Math.max(0.4, Math.pow(0.88, lap)); // 끝없는 밤은 바퀴마다 12%씩 짧아져요 (lap은 다른 판에서 늘 0)
 function comboMult() { let m = 1; for (const c of COMBO_STEPS) if (combo >= c) m++; return m; }
 function activeBalls() { let n = 0; for (const b of balls) if (b.on) n++; return n; }
 function mainBall() { for (const b of balls) if (b.on) return b; return balls[0]; }
@@ -831,7 +848,7 @@ function onBumper(b, p) {
   if (p.pop > 0.75) return;
   p.pop = 1; b.sq.kick(0.35);
   if (demo) return;
-  const before = comboMult(); combo++; comboT = own.sticky ? 5 : 3; maxCombo = Math.max(maxCombo, combo);
+  const before = comboMult(); combo++; comboT = comboTime(); maxCombo = Math.max(maxCombo, combo);
   const m = comboMult();
   addScore(100 * m * (own.gold ? 2 : 1), p.x, p.y - p.r, m >= 3 ? PAL.yellow : "#ffffff");
   sfx.bump(Math.min(9, p.n + Math.floor(combo / 2))); burst(sx(b.x), sy(b.y), PAL.orange, 5, 150); shake(2 + m * 0.6, 0.08);
@@ -929,7 +946,8 @@ function onBottom(b) {
   if (activeBalls() > 1) { b.on = false; burst(sx(b.x), sy(640), "#8fa0d8", 8, 120); sfx.bump(0); if (activeBalls() === 1 && fever > 0) endFever(); return; }
   if (freeRail(b) || own.rail > 0) {
     if (freeRail(b)) b.saved = true; else own.rail--;
-    b.y = 644; b.vy = -930; b.ghost = 0.35; b.sq.kick(0.5);
+    b.y = 644; b.vy = autoShot ? -600 : -930; // 방치 중이면 살살 올려요
+     b.ghost = 0.35; b.sq.kick(0.5);
     if (b.x < 46) { b.x = 29; b.vx = 0; } else if (b.x > 316) { b.x = 333; b.vx = 0; } else { b.x = clamp(b.x, 112, 250); b.vx = (CX - b.x) * 1.1 + (Math.random() - 0.5) * 60; }
     popup(sx(clamp(b.x, 60, 300)), sy(610), "안전 레일!", PAL.mint); sfx.spark(); burst(sx(b.x), sy(640), PAL.mint, 18, 260); shake(5, 0.15); flash(PAL.mint, 0.12);
     return;
@@ -956,22 +974,22 @@ function choose(i) {
   const it = picks[i]; if (!it) return;
   if (it.id === "ball") { if (lives < MAX_LIVES) lives++; else score += 3000; } else own[it.id]++;
   sfx.pick(); flash(it.color, 0.25); goStage(stage + 1);
-  popup(sx(CX), sy(470), `${it.name}!`, PAL.yellow);
+  popup(sx(CX), sy(345), `${it.name}!`, PAL.yellow);
 }
 function goStage(n) {
   stage = n; const st = STAGES[n];
   combo = chain = millHits = fever = 0; winT = loseT = 0; variant = varT = lap = 0; prevSky = null; skyMix = 1; doorT = 0;
   for (const p of particles) p.life = 0;
   if (st.endless) { loadField(st); loadField(VARIANTS[0], true); } else loadField(st);
-  newBall(); music.start(st.song);
+  newBall(); music.start(st.endless ? meteorSong() : st.song);
   if (st.boss) { flash(PAL.pink, 0.5); shake(12, 0.5); zoomPunch(1.1, 0.5); sfx.drain(); sfx.launch(1); burst(sx(CX), sy(92), PAL.pink, 30, 300); } else sfx.launch(0.6);
   banner(st.name, st.sub, 2.4);
 }
 function nextVariant() {
   prevSky = VARIANTS[variant].sky; skyMix = 0; varT = 0; variant++;
   if (variant >= VARIANTS.length) { variant = 0; lap++; }
-  const v = VARIANTS[variant]; loadField(v, true);
-  banner(v.name, variant === 0 ? `${lap + 1}바퀴째! 더 빨라지고 구멍이 넓어져요` : v.sub, 1.8); sfx.spark();
+  const v = VARIANTS[variant]; loadField(v, true); music.song = meteorSong(); // 박자를 이어서 편곡만 바꿔요
+  banner(variant ? v.name : `${lap + 1}바퀴째! ${v.name}`, variant ? v.sub : "더 빠르고 콤보가 짧아요", 1.8); sfx.spark();
 }
 function startGame() {
   if (state === "over") GameSDK.newRound();
@@ -1003,6 +1021,7 @@ function onPress(k, x, y) {
     else if (/^Digit[1-3]$/.test(k)) choose(+k[5] - 1);
     return false;
   }
+  autoShot = false;
   if (phase === "ready" && !charging && (touch || k === "Space")) { charging = k; charge = 0; }
   if (touch || k === "ArrowLeft" || k === "ArrowRight" || k === "KeyZ" || k === "KeyM") sfx.flip();
   return true;
@@ -1027,6 +1046,13 @@ function fadeTimers(dt) {
   for (const f of flips) if (f.glow > 0) f.glow -= dt * 5;
   if (hitCool > 0) hitCool -= dt; if (winT > 0) winT -= dt; if (loseT > 0) loseT -= dt;
 }
+function keepPopupsClear() { // 클리어 글자가 나오는 동안은 점수 팝업을 숨기고, 안내 띠 자리에 있는 팝업은 띠 위로 올려요
+  const bar = director.bannerT > 0, by = view.y + TH * view.s * 0.6, bh = clamp(TW * view.s * 0.22, 54, 84) / 2 + 11;
+  for (const p of popups) if (p.life > 0) {
+    if (phase === "clear" || phase === "pick") p.life = 0;
+    else if (bar && Math.abs(p.y - by) < bh) { if (p.life > 0.4) p.y = by - bh; else p.life = 0; }
+  }
+}
 function updateBalls(dt) {
   for (const b of balls) {
     if (!b.on) continue;
@@ -1043,7 +1069,7 @@ function demoFlips() { // 시작 화면: 구슬이 내려오면 플리퍼가 혼
 function update(dt) {
   layout();
   const gdt = updateDirector(dt); // hitStop 중에는 0
-  updateFx(dt); T += dt; fadeTimers(dt);
+  updateFx(dt); T += dt; fadeTimers(dt); if (state === "play") keepPopupsClear();
   const mb = mainBall(); parallax = lerp(parallax, (mb.x - 200) / 200, Math.min(1, dt * 2));
   if (skyMix < 1) skyMix = Math.min(1, skyMix + dt);
   if (state === "title") {
@@ -1069,7 +1095,7 @@ function update(dt) {
   if (phase === "ready") {
     if (readyT > 0 || director.bannerT <= 0.3) readyT += gdt; // 안내 띠를 읽는 동안은 자동 발사 시간을 안 세요
     if (charging) charge = Math.min(1, charge + gdt / 0.85);
-    if (readyT >= AUTO_LAUNCH) launch(charging ? charge : 0.2 + Math.random() * 0.6);
+    if (readyT >= AUTO_LAUNCH) { autoShot = !charging; launch(charging ? charge : Math.random() * 0.08); } // 자동 발사는 살살 (방치해도 표적이 잘 안 켜져요)
   } else if (phase === "drain") {
     if (phaseT > 1.1) { if (lives <= 0) return endGame(); newBall(); }
   }
@@ -1482,7 +1508,7 @@ function meter(x, y, w, h, t, color) { ctx.fillStyle = "rgba(255,255,255,.16)"; 
 function drawStatus(x, y, w, align) { // 콤보 → 폭죽 시간 → 폭죽까지 남은 표적 순서로 보여줘요
   const m = comboMult(), tx = align === "right" ? x + w : align === "center" ? x + w / 2 : x;
   if (fever > 0) { fitText(`구슬 폭죽 x2 ${Math.ceil(fever)}초`, tx, y, 15, w, align, PAL.yellow); meter(x, y + 10, w, 5, fever / 10, PAL.orange); }
-  else if (combo > 1) { fitText(`콤보 ${combo} · x${m}`, tx, y, 16, w, align, m >= 3 ? PAL.yellow : PAL.cream); meter(x, y + 10, w, 5, comboT / (own.sticky ? 5 : 3), m >= 3 ? PAL.yellow : PAL.mint); }
+  else if (combo > 1) { fitText(`콤보 ${combo} · x${m}`, tx, y, 16, w, align, m >= 3 ? PAL.yellow : PAL.cream); meter(x, y + 10, w, 5, comboT / comboTime(), m >= 3 ? PAL.yellow : PAL.mint); }
   else {
     const s = "폭죽까지", size = fitFont(s, 14, w - 54), tw = ctx.measureText(s).width, x0 = align === "right" ? x + w - tw - 52 : align === "center" ? x + (w - tw - 52) / 2 : x;
     text(s, x0, y, size, "left", "normal", "#d9dcf2");
@@ -1587,7 +1613,7 @@ function draw() {
 window.__studio = {
   info: () => ({ state, phase, stage: stage + 1, name: STAGES[stage].name, stages: STAGES.length, score, lives, goal: goalText(), variant: STAGES[stage].endless ? VARIANTS[variant].name : "", lap, combo, maxCombo, fever: Math.ceil(fever), speed: +speedNow().toFixed(2), playT: Math.round(playT) }),
   stage: (n) => { if (state !== "play") startGame(); goStage(clamp(n - 1, 0, STAGES.length - 1)); },
-  variant: (v, l = 0) => { if (state !== "play") startGame(); goStage(4); variant = clamp(v - 1, 0, 4); lap = l; loadField(VARIANTS[variant], true); banner(VARIANTS[variant].name, VARIANTS[variant].sub); },
+  variant: (v, l = 0) => { if (state !== "play") startGame(); goStage(4); variant = clamp(v - 1, 0, 4); lap = l; loadField(VARIANTS[variant], true); music.song = meteorSong(); banner(VARIANTS[variant].name, VARIANTS[variant].sub); },
 };
 loadField(STAGES[0]); layout();
 // ---- 여기까지 ----
