@@ -218,7 +218,7 @@ supabase/migrations/   DB 테이블·권한·함수 (GitHub에 올리면 자동 
 | --- | --- | --- |
 | 게임 파일 용량 | 50MB | `lib/constants.ts` |
 | 하루 업로드 | 5개 (공식 계정·관리자는 제한 없음) | `lib/constants.ts` + DB 함수 `create_game_upload` |
-| 신고 자동 비공개 | 서로 다른 3명 | DB 함수 `on_report_created` |
+| 신고 자동 비공개 | 서로 다른 100명 | DB 함수 `on_report_created` (`20261222170000_report_hide_threshold_100.sql`) |
 | 계정 제재 | 1회 경고 / 2회 7일 정지 / 3회 영구 | DB 함수 `apply_strike` |
 | 접속 중 판단 | 마지막 소식 75초 이내 (30초마다 알림) | DB 함수 `live_cutoff` + `components/game/GamePlayer.tsx`의 `HEARTBEAT_MS` |
 | 멀티 메시지 제한 | 2KB, 1초에 10개 | `lib/multiplayer.ts` + `games/_preview/multi.html` |
