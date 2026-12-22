@@ -51,6 +51,70 @@ export function validateGameJson(meta) {
   return errors;
 }
 
+// 50스테이지 규칙 (2026-12-22 소유자 결정). 이날 이후 새로 만드는 공식 게임부터 적용해요.
+// 게임은 window.__studio.plan()으로 스테이지 50개의 구성을 돌려줘요:
+//   [{ stage: 1, parts: ["굴러오는 돌", "좁은 길"], level: 1, boss: false }, ...]
+//   parts = 그 스테이지에 나오는 재료(장애물·적·규칙·변주) 이름, level = 난이도 값
+// 재료는 여러 스테이지에 다시 쓰이는 것만 재료로 세요. 한 스테이지에만 붙은 이름("변주7" 같은 꼬리표)으로
+// 구성을 다르게 보이게 할 수 없어요. 예외로 보스 스테이지는 그 보스만의 재료를 세요.
+export const STAGE_RULES = { count: 50, chapter: 10, bossStages: [10, 20, 30, 40, 50], minParts: 12 };
+export const STAGE_RULES_FROM = Date.parse("2026-12-23T00:00:00+09:00"); // 이 시각 이후 저장소에 처음 들어온 게임부터
+
+// 스테이지 계획 확인. { errors, warnings }를 돌려줘요 (errors가 비어 있으면 통과).
+export function validateStagePlan(plan) {
+  const errors = [];
+  const warnings = [];
+  const { count, chapter, bossStages, minParts } = STAGE_RULES;
+  if (!Array.isArray(plan)) return { errors: ["plan()이 배열을 돌려주지 않아요"], warnings };
+  if (plan.length !== count) errors.push(`스테이지가 ${count}개여야 해요 (지금 ${plan.length}개)`);
+
+  const partsOf = (s) => [...new Set((Array.isArray(s?.parts) ? s.parts : []).filter((p) => typeof p === "string" && p.trim()).map((p) => p.trim()))];
+  const uses = new Map(); // 재료 → 나온 스테이지 수
+  for (const s of plan) for (const p of partsOf(s)) uses.set(p, (uses.get(p) ?? 0) + 1);
+
+  const seen = new Map(); // 구성 → 처음 나온 스테이지
+  const firstChapterOf = new Map(); // 재료 → 처음 나온 구역
+  plan.forEach((s, i) => {
+    const n = i + 1;
+    const isBoss = bossStages.includes(n);
+    if (!s || s.stage !== n) errors.push(`${n}번째 항목의 stage가 ${n}이 아니에요`);
+    const all = partsOf(s);
+    const parts = isBoss ? all : all.filter((p) => uses.get(p) >= 2);
+    if (!all.length) errors.push(`${n}스테이지에 재료(parts)가 없어요`);
+    else if (!parts.length) errors.push(`${n}스테이지의 재료가 모두 이 스테이지에만 있어요. 여러 스테이지에 쓰이는 재료로 짜요`);
+    if (typeof s?.level !== "number" || !Number.isFinite(s.level)) errors.push(`${n}스테이지의 난이도(level)가 숫자가 아니에요`);
+    else if (i > 0 && typeof plan[i - 1]?.level === "number" && !(s.level > plan[i - 1].level)) {
+      errors.push(`${n}스테이지가 ${n - 1}스테이지보다 어렵지 않아요 (level ${s.level} ≤ ${plan[i - 1].level})`);
+    }
+    if (Boolean(s?.boss) !== isBoss) {
+      errors.push(isBoss ? `${n}스테이지는 보스여야 해요` : `${n}스테이지는 보스가 아니어야 해요 (보스는 ${bossStages.join("·")})`);
+    }
+    if (parts.length) {
+      const key = [...parts].sort().join(" + ");
+      if (seen.has(key)) errors.push(`${n}스테이지가 ${seen.get(key)}스테이지와 구성이 같아요 (${key})`);
+      else seen.set(key, n);
+    }
+    const ch = Math.ceil(n / chapter);
+    for (const p of parts) if (!firstChapterOf.has(p)) firstChapterOf.set(p, ch);
+    // 뒤 스테이지가 앞 스테이지 재료의 일부만 쓰면 "같은 걸 덜 하는" 반복일 수 있어요
+    if (!isBoss) {
+      for (let j = 0; j < i; j++) {
+        const prev = new Set(partsOf(plan[j]));
+        if (parts.length && parts.length < prev.size && parts.every((p) => prev.has(p))) {
+          warnings.push(`${n}스테이지 재료가 ${j + 1}스테이지 재료의 일부뿐이에요. 새로운 게 있는지 확인해요`);
+          break;
+        }
+      }
+    }
+  });
+
+  if (firstChapterOf.size < minParts) errors.push(`재료 종류가 ${minParts}가지 이상이어야 해요 (지금 ${firstChapterOf.size}가지)`);
+  for (let ch = 2; ch <= Math.ceil(count / chapter); ch++) {
+    if (![...firstChapterOf.values()].includes(ch)) errors.push(`${(ch - 1) * chapter + 1}~${ch * chapter}스테이지 구역에 처음 나오는 재료가 없어요`);
+  }
+  return { errors, warnings: [...new Set(warnings)].slice(0, 5) };
+}
+
 // 텍스트 파일 한 개에 대해 패턴 검사. 걸린 사유 목록을 돌려줘요.
 export function scanText(text, rules) {
   return rules.filter((r) => r.re.test(text)).map((r) => r.why);

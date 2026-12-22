@@ -670,9 +670,12 @@ function draw() {
 }
 
 // 검수용 손잡이: 검수 에이전트가 빨리 감기로 뒤쪽 스테이지·보스를 확인할 때 써요. 화면에는 영향이 없어요.
+// 공식 게임은 스테이지 50개예요 (games/README.md "50스테이지"). 예시 게임은 3개라 plan() 검사는 통과하지 못해요.
+// 진짜 게임에서는 STAGES 표 50개에 parts(재료 이름들)·level(난이도)·boss를 넣고, plan()은 그 표에서 그대로 만들어요.
 window.__studio = {
   info: () => ({ state, stage: stage + 1, stages: STAGES.length, score, timeLeft }),
   stage: (n) => { if (state !== "play") startGame(); goStage(clamp(n - 1, 0, STAGES.length - 1)); },
+  plan: () => STAGES.map((s, i) => ({ stage: i + 1, parts: s.parts ?? [], level: s.level ?? i + 1, boss: Boolean(s.boss) })),
 };
 // ---- 여기까지 ----
 
