@@ -18,6 +18,7 @@ import { execSync } from "node:child_process";
 import { pathToFileURL } from "node:url";
 import {
   DANGEROUS, OFFICIAL_RULES, ALLOWED_FILES, SLUG_RE, MAX_OFFICIAL_HTML_BYTES, validateGameJson, scanText,
+  STAGE_RULES, STAGE_RULES_FROM, validateStagePlan,
 } from "./lib/game-rules.mjs";
 
 const TYPES = { ".html": "text/html; charset=utf-8", ".json": "application/json", ".png": "image/png" };
@@ -40,6 +41,19 @@ const warns = [];
 const notes = [];
 const fail = (m) => fails.push(m);
 const warn = (m) => warns.push(m);
+
+// 50스테이지 규칙 전에 저장소에 들어온 게임인지 (그런 게임은 스테이지 계획 검사를 건너뛰어요).
+// 아직 커밋하지 않은 새 게임은 규칙 적용 대상이에요.
+function isLegacyGame() {
+  if (slug.startsWith("_")) return true;
+  try {
+    const out = execSync(`git log --diff-filter=A --format=%ct -- "${join(dir, "game.json")}"`, { cwd: dir, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] });
+    const first = out.trim().split("\n").filter(Boolean).at(-1);
+    return first ? Number(first) * 1000 < STAGE_RULES_FROM : false;
+  } catch {
+    return false;
+  }
+}
 
 // ---------------------------------------------------------------- 1. 파일 검사
 if (!existsSync(dir) || !statSync(dir).isDirectory()) {
@@ -240,6 +254,46 @@ async function runBrowserChecks() {
     if (mid && mid.equals(start)) fail("[PC] 클릭하고 키를 눌러도 화면이 바뀌지 않아요");
     await checkLayout(page, "PC");
     sdkMessages.push(...(await page.evaluate(() => window.__msgs)));
+    report();
+    await ctx.close();
+  }
+
+  // --- 50스테이지 계획 (window.__studio.plan). 2026-12-23 이후 새로 만든 게임은 꼭 있어야 해요
+  if (isLegacyGame()) {
+    notes.push("50스테이지 규칙 전에 만든 게임(또는 _template)이라 스테이지 계획 검사를 건너뛰었어요");
+  } else {
+    const ctx = await browser.newContext({ viewport: { width: 800, height: 600 } });
+    const page = await ctx.newPage();
+    const report = watch(page, "스테이지 계획");
+    await page.goto(hostUrl(1), { waitUntil: "load" });
+    await page.waitForTimeout(1200);
+    const frame = gameFrame(page);
+    const plan = frame
+      ? await frame.evaluate(() => (window.__studio && typeof window.__studio.plan === "function" ? window.__studio.plan() : null)).catch((e) => ({ error: e.message }))
+      : null;
+    if (plan && plan.error) {
+      fail(`[스테이지 계획] window.__studio.plan()에서 오류가 나요: ${plan.error}`);
+    } else if (!plan) {
+      fail(`[스테이지 계획] window.__studio.plan()이 없어요. 스테이지 ${STAGE_RULES.count}개의 구성을 돌려줘야 해요 (games/README.md "50스테이지")`);
+    } else {
+      const { errors, warnings } = validateStagePlan(plan);
+      for (const e of errors.slice(0, 8)) fail(`[스테이지 계획] ${e}`);
+      if (errors.length > 8) fail(`[스테이지 계획] 그 밖에 ${errors.length - 8}개 더`);
+      for (const w of warnings) warn(`[스테이지 계획] ${w}`);
+      if (!errors.length) {
+        const kinds = new Set(plan.flatMap((s) => s.parts)).size;
+        notes.push(`스테이지 계획: ${plan.length}개 모두 구성이 달라요 · 재료 ${kinds}가지 · 난이도 ${plan[0].level} → ${plan.at(-1).level}`);
+      }
+      // 마지막 스테이지로 바로 갈 수 있는지 (검수 에이전트가 --stage 50으로 봐요)
+      const at = await frame
+        .evaluate(async (n) => {
+          window.__studio.stage(n);
+          await new Promise((r) => setTimeout(r, 600));
+          return window.__studio.info ? window.__studio.info().stage : null;
+        }, STAGE_RULES.count)
+        .catch(() => null);
+      if (at !== STAGE_RULES.count) fail(`[스테이지 계획] __studio.stage(${STAGE_RULES.count})로 ${STAGE_RULES.count}스테이지에 가지 못해요 (info().stage: ${at})`);
+    }
     report();
     await ctx.close();
   }
