@@ -116,6 +116,19 @@ npm run worker -- --watch # 30초마다 계속 확인
 
 3. 통과하면 홈의 "최신 게임"에 바로 올라와요. 실패하면 알림으로 사유가 가요.
 
+**검수 자동화 (GitHub Actions)**
+
+`.github/workflows/review-worker.yml`이 10분마다, 그리고 '공식 게임 올리기'가 끝난 직후에 `npm run worker`와 같은 일을 해요. 내 컴퓨터가 꺼져 있어도 돌아요.
+저장소 Settings > Secrets and variables > Actions > **Secrets** 탭 > New repository secret으로 아래 6개를 넣으면 시작돼요 (값은 `.env.local`과 같아요. 9번 '공식 게임'과 겹치는 건 한 번만 넣으면 돼요).
+
+| 이름 | 값 |
+| --- | --- |
+| `NEXT_PUBLIC_SUPABASE_URL` | `.env.local`과 같은 값 |
+| `SUPABASE_SERVICE_ROLE_KEY` | `.env.local`과 같은 값 (검수 워커만 써요) |
+| `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `R2_BUCKET` | `.env.local`과 같은 값 |
+
+값이 없으면 실패로 표시하지 않고 건너뛰어요. 이때 Actions 실행 화면에 "설정이 아직 없어서 검수를 건너뛰어요" 경고가 떠요.
+
 ### 9. 공식 게임 (에이전트가 만들어요)
 
 운영팀 에이전트가 매일 게임 1개를 만들어 GitHub PR로 올려요. PR에서 플레이해보고 **Merge**하면 공식 계정으로 사이트에 올라가요.
@@ -219,7 +232,7 @@ DB 함수의 숫자를 바꿀 땐 `supabase/migrations/`에 새 파일을 만들
 ## 아직 없는 것 (다음 단계)
 
 - **실제 실행 테스트와 썸네일 자동 캡처**: 지금 워커는 파일·코드 검사만 해요. Playwright로 게임을 켜보고 화면을 캡처하는 단계를 `scripts/review-worker.mjs`의 `processOne`에 추가하면 돼요.
-- **워커 상시 실행**: 지금은 내 컴퓨터에서 직접 돌려요. 운영할 땐 Railway·Fly.io 같은 곳에 올려서 `--watch`로 계속 돌려야 해요.
+- **워커 상시 실행**: 지금은 GitHub Actions가 10분마다 돌려요 (위 '검수 자동화'). 업로드가 많아져서 바로 공개돼야 하면 Railway·Fly.io 같은 곳에 올려서 `--watch`로 계속 돌려요.
 - **권리자에게 메일 보내기**: 저작권 신고 접수·재게시 예정일 통보 메일은 아직 직접 보내야 해요 (Resend 같은 메일 서비스를 붙일 자리).
 - **버킷 분리**: 지금은 검사 전 파일(`uploads/`)도 같은 버킷에 있어서 주소를 알면 열릴 수 있어요. 운영 전에 업로드용(비공개)과 공개용 버킷을 나누세요.
 - **광고**: `components/AdSlot.tsx` 자리에 애드센스 코드를 넣어요.
