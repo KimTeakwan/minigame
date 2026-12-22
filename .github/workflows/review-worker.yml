@@ -1,0 +1,51 @@
+name: 업로드 검수
+
+# 검사 대기 중인 업로드(회원 게임·공식 게임)를 자동 검사해서, 통과하면 바로 공개해요.
+# 내 컴퓨터에서 `npm run worker`를 한 번 돌리는 것과 같은 일을 해요.
+# 10분마다 돌고, '공식 게임 올리기'가 끝난 직후에도 한 번 돌아요.
+# GitHub 예약 실행은 바쁠 때 몇 분 늦을 수 있어요.
+on:
+  schedule:
+    - cron: "*/10 * * * *"
+  workflow_run:
+    workflows: ["공식 게임 올리기"]
+    types: [completed]
+  workflow_dispatch:
+
+concurrency:
+  group: review-worker
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  review:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: 검사 대기 업로드 처리
+        # SUPABASE_SERVICE_ROLE_KEY는 이 스크립트(review-worker.mjs)에만 넘겨요 (CLAUDE.md 보안 규칙)
+        run: |
+          missing=""
+          for k in NEXT_PUBLIC_SUPABASE_URL SUPABASE_SERVICE_ROLE_KEY R2_ACCOUNT_ID R2_ACCESS_KEY_ID R2_SECRET_ACCESS_KEY R2_BUCKET; do
+            [ -n "${!k}" ] || missing="$missing $k"
+          done
+          if [ -n "$missing" ]; then
+            echo "::warning::설정이 아직 없어서 검수를 건너뛰어요:$missing (README의 '검수 자동화' 참고)"
+            exit 0
+          fi
+          node scripts/review-worker.mjs
+        env:
+          NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.NEXT_PUBLIC_SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          R2_BUCKET: ${{ secrets.R2_BUCKET }}

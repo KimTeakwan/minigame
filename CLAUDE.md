@@ -54,4 +54,5 @@ AI로 만든 HTML 미니게임을 누구나 올리고 회원들이 플레이하�
 ## 실행
 - `npm run dev` — 개발 서버
 - `npm run worker` — 검사 대기 업로드 처리 (`-- --watch`로 계속)
+- 검수 자동: `.github/workflows/review-worker.yml`이 10분마다·공식 게임 업로드 직후에 같은 일을 해요. `SUPABASE_SERVICE_ROLE_KEY`는 GitHub Secrets에 두고 이 워커 실행에만 넘겨요
 - 설정 순서는 README.md
