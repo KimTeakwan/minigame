@@ -1,5 +1,6 @@
 // 공식 게임 올리기
 // games/ 폴더에 있는데 아직 사이트에 없는 게임을 공식 계정으로 업로드해요.
+// 이미 올린 게임의 index.html이 바뀌었으면 같은 게임의 새 버전으로 올려요 (제목으로 같은 게임인지 봐요).
 // 일반 회원과 똑같은 경로(create_game_upload → R2 업로드 → complete_game_upload)를 써서
 // 검수 워커 검사를 그대로 거쳐요. (공식 계정은 하루 개수 제한이 없어요.) service_role 키는 쓰지 않아요.
 //
@@ -17,6 +18,7 @@ import { readFileSync, readdirSync, existsSync, statSync, appendFileSync } from 
 import { join } from "node:path";
 import { execFileSync } from "node:child_process";
 import { DANGEROUS, OFFICIAL_RULES, validateGameJson, scanText } from "./lib/game-rules.mjs";
+import { uploadBucket, downloadUpload } from "./lib/r2-buckets.mjs";
 
 const NEEDED = [
   "NEXT_PUBLIC_SUPABASE_URL", "NEXT_PUBLIC_SUPABASE_ANON_KEY", "OFFICIAL_ACCOUNT_EMAIL", "OFFICIAL_ACCOUNT_PASSWORD",
@@ -103,6 +105,20 @@ const slugs = readdirSync(GAMES_DIR)
   .filter((s) => existsSync(join(GAMES_DIR, s, "game.json")) && existsSync(join(GAMES_DIR, s, "index.html")))
   .sort((a, b) => firstAdded(a) - firstAdded(b) || a.localeCompare(b));
 
+// 마지막으로 올린 원본과 지금 저장소 파일이 다른지
+async function htmlChanged(gameId, html) {
+  const { data, error } = await supabase
+    .from("game_versions")
+    .select("upload_key,status")
+    .eq("game_id", gameId)
+    .order("version_number", { ascending: false })
+    .limit(1)
+    .maybeSingle();
+  if (error) throw new Error(error.message);
+  if (!data || data.status === "uploading") return true; // 지난번에 올리다 멈췄어요
+  return !html.equals(await downloadUpload(r2, data.upload_key));
+}
+
 let uploaded = 0;
 let hadError = false;
 
@@ -111,13 +127,24 @@ for (const slug of slugs) {
   const meta = JSON.parse(readFileSync(join(dir, "game.json"), "utf8"));
   const existing = byTitle.get(meta.title);
 
-  // 이미 올라가 있어요. 사이트에서 삭제한 게임도 다시 올리지 않아요 (완전히 빼려면 저장소에서 폴더를 지워요)
-  if (existing && existing.status !== "uploading") {
-    if (existing.status === "rejected") log(`${meta.title}: 사이트 검수에서 실패했어요. 공식 계정 알림에서 사유를 확인해요`);
-    continue;
-  }
-
   const html = readFileSync(join(dir, "index.html"));
+
+  // 이미 올라가 있어요. 사이트에서 삭제하거나 내려간 게임은 다시 올리지 않아요 (완전히 빼려면 저장소에서 폴더를 지워요)
+  if (existing && existing.status !== "uploading") {
+    if (!["published", "rejected"].includes(existing.status)) continue;
+    let changed;
+    try {
+      changed = await htmlChanged(existing.id, html);
+    } catch (e) {
+      log(`${meta.title}: 바뀐 게 있는지 확인하지 못했어요 — ${e.message ?? e}`);
+      hadError = true;
+      continue;
+    }
+    if (!changed) {
+      if (existing.status === "rejected") log(`${meta.title}: 사이트 검수에서 실패했어요. 공식 계정 알림에서 사유를 확인해요`);
+      continue;
+    }
+  }
   const problems = [...validateGameJson(meta), ...scanText(html.toString("utf8"), [...DANGEROUS, ...OFFICIAL_RULES])];
   if (!categoryId.has(meta.category)) problems.push(`사이트에 '${meta.category}' 카테고리가 없어요`);
   if (problems.length) {
@@ -128,7 +155,7 @@ for (const slug of slugs) {
 
   // 업로드 시작 (하루 개수 제한은 DB 함수가 확인해요). 지난번에 중간에 멈춘 게임이면 같은 게임의 새 버전으로 올려요.
   const { data, error } = await supabase.rpc("create_game_upload", {
-    p_game_id: existing?.status === "uploading" ? existing.id : null,
+    p_game_id: existing?.id ?? null,
     p_title: meta.title,
     p_description: meta.description,
     p_howto: meta.howto,
@@ -152,7 +179,7 @@ for (const slug of slugs) {
   const row = Array.isArray(data) ? data[0] : data;
 
   try {
-    await r2.send(new PutObjectCommand({ Bucket: BUCKET, Key: row.upload_key, Body: html, ContentType: "text/html; charset=utf-8" }));
+    await r2.send(new PutObjectCommand({ Bucket: uploadBucket(), Key: row.upload_key, Body: html, ContentType: "text/html; charset=utf-8" }));
 
     // 멀티 게임이면 방 인원 설정 (혼자 하는 게임은 기본값 그대로)
     if (meta.multiplayer) {

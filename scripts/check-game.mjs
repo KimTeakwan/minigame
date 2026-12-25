@@ -328,6 +328,24 @@ async function runBrowserChecks() {
     await ctx.close();
   }
 
+  // --- 사이트 게임 페이지의 휴대폰 게임 칸 (components/game/GamePlayer.tsx: 화면 폭 × max(480px, 75svh))
+  // 주소창이 있는 휴대폰(보이는 높이 약 660)과 작은 휴대폰(320×480)을 봐요.
+  for (const [w, h, name] of [[390, 495, "site-mobile"], [320, 480, "site-small"]]) {
+    const ctx = await browser.newContext({ viewport: { width: w, height: h }, deviceScaleFactor: 2, isMobile: true, hasTouch: true });
+    const page = await ctx.newPage();
+    const label = `사이트 게임 칸 ${w}×${h}`;
+    const report = watch(page, label);
+    await page.goto(hostUrl(1), { waitUntil: "load" });
+    await page.waitForTimeout(1200);
+    await page.screenshot({ path: join(outDir, `${name}-start.png`), scale: "css" });
+    await page.touchscreen.tap(Math.round(w / 2), Math.round(h / 2));
+    await page.waitForTimeout(1500);
+    await page.screenshot({ path: join(outDir, `${name}-play.png`), scale: "css" });
+    await checkLayout(page, label);
+    report();
+    await ctx.close();
+  }
+
   // --- 휴대폰 가로 (844×390): 화면이 잘리지 않는지만 봐요
   {
     const ctx = await browser.newContext({ viewport: { width: 844, height: 390 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true });

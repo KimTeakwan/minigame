@@ -1,3 +1,5 @@
+import { after } from "next/server";
+import { requestReview } from "@/lib/request-review";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { revalidatePath } from "next/cache";
@@ -29,6 +31,7 @@ async function deleteGame(formData: FormData) {
   "use server";
   const supabase = await createClient();
   await supabase.rpc("delete_my_game", { p_game_id: String(formData.get("gameId")) });
+  after(requestReview); // 공개 파일을 바로 지워요
   revalidatePath("/users/[nickname]", "page");
 }
 

@@ -23,7 +23,8 @@ function r2() {
 // 50MB 파일을 우리 서버를 거쳐 올리면 Vercel 요청 크기 제한에 걸리기 때문이에요.
 export async function createUploadUrl(key: string, contentType: string, contentLength: number) {
   const command = new PutObjectCommand({
-    Bucket: process.env.R2_BUCKET!,
+    // 검사 전 원본(uploads/)은 비공개 버킷에 둘 수 있어요. 썸네일은 공개 버킷이에요.
+    Bucket: (key.startsWith("uploads/") && process.env.R2_UPLOAD_BUCKET) || process.env.R2_BUCKET!,
     Key: key,
     ContentType: contentType,
     ContentLength: contentLength,
