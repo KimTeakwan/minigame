@@ -29,4 +29,5 @@ jobs:
       - run: supabase link --project-ref "$SUPABASE_PROJECT_ID"
       # CLI v3부터 db push는 기본이 내 컴퓨터(로컬) DB라서 --remote로 연결한 프로젝트를 지정하고,
       # CI에서는 확인 질문에 답할 수 없어서 --yes를 붙여요.
-      - run: supabase db push --remote --yes
+      # --include-all: PR을 만든 순서와 다르게 병합해도 빠진 마이그레이션을 적용해요
+      - run: supabase db push --remote --yes --include-all

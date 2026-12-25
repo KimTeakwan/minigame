@@ -52,6 +52,9 @@ begin
     ) b;
   if v_users >= 10 and v_edge > 0 then
     v_flag := case when v_game.score_order = 'desc' then p_score > v_edge * 10 else p_score < v_edge / 10 end;
+  elsif v_users > 0 and v_edge > 0 then
+    -- 기록한 사람이 적을 때는 터무니없는 값(100배)만 걸러요
+    v_flag := case when v_game.score_order = 'desc' then p_score > v_edge * 100 else p_score < v_edge / 100 end;
   end if;
 
   insert into public.scores (game_id, user_id, play_id, score, flagged)
