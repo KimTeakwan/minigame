@@ -33,6 +33,7 @@ export default function GamePlayer({
   const [likeCount, setLikeCount] = useState(initialLikeCount);
   const [liveCount, setLiveCount] = useState(initialLiveCount);
   const [reportOpen, setReportOpen] = useState(false);
+  const [expanded, setExpanded] = useState(false); // 전체화면 API가 없는 휴대폰용 '화면 꽉 채우기'
   const [notice, setNotice] = useState<string | null>(null);
   const [room, setRoom] = useState<{ status: MpStatus; maxPlayers: number; players: MpPlayer[]; hostId: string | null }>({
     status: "idle", maxPlayers, players: [], hostId: null,
@@ -150,21 +151,54 @@ export default function GamePlayer({
     setNotice(error?.code === "23505" ? "이미 신고한 게임이에요" : error ? "신고를 접수하지 못했어요" : "신고가 접수됐어요");
   }
 
+  // 아이폰 Safari는 iframe 전체화면을 지원하지 않아서, 그때는 게임 칸을 화면에 꽉 채워요.
+  // iframe을 다시 만들지 않고 모양만 바꿔야 하던 게임이 이어져요.
   function fullscreen() {
-    frameRef.current?.requestFullscreen?.();
+    const frame = frameRef.current;
+    if (frame?.requestFullscreen && document.fullscreenEnabled) {
+      frame.requestFullscreen().catch(() => setExpanded(true));
+    } else {
+      setExpanded(true);
+    }
   }
+
+  // 꽉 채운 동안에는 뒤 페이지가 스크롤되지 않게 해요
+  useEffect(() => {
+    if (!expanded) return;
+    const before = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    return () => {
+      document.body.style.overflow = before;
+    };
+  }, [expanded]);
 
   return (
     <div className="flex flex-col">
       {/* 게임은 별도 도메인에서, allow-same-origin 없이 실행돼요. 로그인 쿠키에 접근할 수 없어요. */}
-      <iframe
-        ref={frameRef}
-        src={src}
-        title={`${title} 게임 화면`}
-        sandbox="allow-scripts allow-pointer-lock"
-        allow="fullscreen; gamepad"
-        className="aspect-video w-full rounded-t-2xl border-0 bg-ink"
-      />
+      {/* 휴대폰 세로에서는 16:9로 두면 342×192밖에 안 돼서, 화면 폭을 다 쓰고 세로로 길게 보여줘요 */}
+      <div className={expanded ? "fixed inset-0 z-50 flex flex-col bg-ink" : "-mx-6 sm:mx-0"}>
+        {expanded && (
+          <button
+            type="button"
+            onClick={() => setExpanded(false)}
+            className="h-11 flex-none bg-[#23232A] text-sm font-bold text-white"
+          >
+            ✕ 작게 보기
+          </button>
+        )}
+        <iframe
+          ref={frameRef}
+          src={src}
+          title={`${title} 게임 화면`}
+          sandbox="allow-scripts allow-pointer-lock"
+          allow="fullscreen; gamepad"
+          className={
+            expanded
+              ? "min-h-0 w-full flex-1 border-0 bg-ink"
+              : "block h-[max(480px,75svh)] w-full border-0 bg-ink sm:aspect-video sm:h-auto sm:max-h-[90svh] sm:rounded-t-2xl"
+          }
+        />
+      </div>
       <div className={`flex flex-wrap items-center justify-between gap-2 bg-[#23232A] px-3 py-2.5 ${multiplayer ? "" : "rounded-b-2xl"}`}>
         <div className="flex flex-wrap items-center gap-2">
           <button
