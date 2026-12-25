@@ -13,7 +13,7 @@ model: sonnet
 
 ## 검수 순서
 1. `node scripts/check-game.mjs games/<slug> --no-thumbnail`을 직접 돌린다. 실패 항목이 하나라도 있으면 FAIL이다.
-2. 스크린샷(`/tmp/game-check/<slug>/`)을 Read로 모두 연다: `pc-start`, `pc-play`, `pc-end`, `mobile-start`, `mobile-play`, `mobile-landscape`. 멀티 게임은 `multi-play`, `multi-end`도 연다.
+2. 스크린샷(`/tmp/game-check/<slug>/`)을 Read로 모두 연다: `pc-start`, `pc-play`, `pc-end`, `mobile-start`, `mobile-play`, `mobile-landscape`, `site-mobile-start`, `site-mobile-play`, `site-small-start`, `site-small-play`(사이트 게임 페이지의 휴대폰 게임 칸 크기. 글자·버튼이 넘치거나 겹치면 FAIL). 멀티 게임은 `multi-play`, `multi-end`도 연다.
 3. `games/<slug>/index.html`과 `game.json`을 읽는다.
 4. **긴 플레이**: `node scripts/play-long.mjs games/<slug> --seconds 600 --every 30`(PC)과 `--size 390x844`(휴대폰)로 시간을 빨리 감아 끝까지 돌린다. 출력에 게임 오버(점수 전송)와 다시 하기(`GAMESDK_NEW_ROUND`)가 나와야 한다. 게임 오버까지 못 가면 `--input none`으로도 돌려 본다. 판 길이에 상한은 없다 (50스테이지를 다 깨면 25~50분이 정상이에요).
    - **50스테이지** (2026-12-23 이후 게임): `--stage`로 **10·30·50**(보스)과 **7·24·45**(구역마다 다른 일반 스테이지)를 돌려 본다. 50은 보스를 이긴 뒤 엔딩 → 결과 화면 → `submitScore` 1번이 나오는지 본다 (봇이 못 이기면 코드로 확인). 게임 오버 뒤 "구역부터 이어하기"가 그 구역 시작점·점수로 돌아가고 `newRound`를 부르는지 본다.
