@@ -173,7 +173,7 @@ export default function GamePlayer({
   }, [expanded]);
 
   return (
-    <div className="flex flex-col">
+    <div className="-mx-6 flex flex-col sm:mx-0">
       {/* 게임은 별도 도메인에서, allow-same-origin 없이 실행돼요. 로그인 쿠키에 접근할 수 없어요. */}
       {/* 휴대폰 세로에서는 16:9로 두면 342×192밖에 안 돼서, 화면 폭을 다 쓰고 세로로 길게 보여줘요 */}
       <div className={expanded ? "fixed inset-0 z-50 flex flex-col bg-ink" : "-mx-6 sm:mx-0"}>
