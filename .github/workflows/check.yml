@@ -1,0 +1,80 @@
+# PR마다 타입·빌드·DB 마이그레이션·바뀐 게임을 확인해요. 비밀 값은 쓰지 않아요.
+name: PR 검사
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: check-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  app:
+    name: 타입·빌드
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npx tsc --noEmit
+      - run: npm run build
+        env:
+          NEXT_PUBLIC_SUPABASE_URL: http://127.0.0.1:54321
+          NEXT_PUBLIC_SUPABASE_ANON_KEY: build-only
+          NEXT_PUBLIC_GAME_ORIGIN: http://127.0.0.1:8080
+
+  database:
+    name: DB 마이그레이션
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: --health-cmd pg_isready --health-interval 5s --health-retries 10
+    env:
+      PGHOST: localhost
+      PGUSER: postgres
+      PGPASSWORD: postgres
+    steps:
+      - uses: actions/checkout@v4
+      - name: 빈 DB에 적용하고 확인
+        run: |
+          if [ -f scripts/test-db.sh ]; then bash scripts/test-db.sh; else echo "DB 검사 스크립트가 아직 없어요"; fi
+
+  games:
+    name: 바뀐 게임
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # 50스테이지 규칙 대상인지 git 기록으로 판단해요
+      - id: changed
+        run: |
+          slugs=$(git diff --name-only --diff-filter=AMR "origin/${{ github.base_ref }}...HEAD" -- games/ \
+            | awk -F/ 'NF>2 && $2 !~ /^[_.]/ {print $2}' | sort -u | tr '\n' ' ')
+          echo "slugs=$slugs" >> "$GITHUB_OUTPUT"
+      - uses: actions/setup-node@v4
+        if: steps.changed.outputs.slugs != ''
+        with:
+          node-version: 22
+          cache: npm
+      - if: steps.changed.outputs.slugs != ''
+        env:
+          SLUGS: ${{ steps.changed.outputs.slugs }}
+        run: |
+          npm ci
+          sudo apt-get update && sudo apt-get install -y fonts-noto-cjk
+          npm i --no-save playwright
+          npx playwright install --with-deps chromium
+          status=0
+          for s in $SLUGS; do node scripts/check-game.mjs "games/$s" || status=1; done
+          exit $status
