@@ -128,7 +128,12 @@ export default async function ProfilePage({ params, searchParams }: { params: Pa
           <span className="inline-flex items-center gap-2">
             계정 상태 <span className={`rounded-full px-2.5 py-0.5 font-bold ${statusLine.tone}`}>{statusLine.label}</span>
           </span>
-          <span className="text-[13px] text-muted">이 줄은 본인에게만 보여요</span>
+          <span className="flex items-center gap-4 text-[13px] text-muted">
+            이 줄은 본인에게만 보여요
+            <Link href="/withdraw" className="underline">
+              회원 탈퇴
+            </Link>
+          </span>
         </div>
       )}
 
