@@ -14,7 +14,7 @@ import { createClient } from "@supabase/supabase-js";
 import { S3Client, PutObjectCommand, ListObjectsV2Command, DeleteObjectCommand } from "@aws-sdk/client-s3";
 import { DANGEROUS } from "./lib/game-rules.mjs";
 import { extract, ReviewError } from "./lib/extract.mjs";
-import { downloadUpload } from "./lib/r2-buckets.mjs";
+import { downloadUpload, uploadBucket } from "./lib/r2-buckets.mjs";
 
 const env = (name) => {
   const v = process.env[name];
@@ -102,7 +102,7 @@ async function processOne(v) {
     );
     if (!updated.length) {
       const now = await must(supabase.from("games").select("status").eq("id", v.game_id).single());
-      if (DOWN.includes(now.status)) await removePublicFiles(`${storagePath}/`);
+      if (DOWN.includes(now.status)) await removeFiles(BUCKET, `${storagePath}/`);
       return console.log("  검사 중에 게임 상태가 바뀌었어요. 다음 실행 때 다시 해요");
     }
     saved = true;
@@ -140,12 +140,39 @@ async function originalOf(game) {
   return { key: version.upload_key, bytes: await downloadUpload(r2, version.upload_key) };
 }
 
-async function removePublicFiles(prefix) {
+async function removeFiles(Bucket, prefix) {
   for (;;) {
-    const list = await r2.send(new ListObjectsV2Command({ Bucket: BUCKET, Prefix: prefix }));
+    const list = await r2.send(new ListObjectsV2Command({ Bucket, Prefix: prefix }));
     const keys = (list.Contents ?? []).map((o) => o.Key);
-    for (const Key of keys) await r2.send(new DeleteObjectCommand({ Bucket: BUCKET, Key }));
+    for (const Key of keys) await r2.send(new DeleteObjectCommand({ Bucket, Key }));
     if (!list.IsTruncated || !keys.length) return;
+  }
+}
+
+// 탈퇴한 회원의 파일(공개본·미리보기·원본)은 모두 지워요. 저작권 신고가 있었던 게임은 원본을 남겨요.
+async function purgeWithdrawn() {
+  const res = await supabase
+    .from("games")
+    .select("id,profiles!games_uploader_id_fkey!inner(withdrawn_at),copyright_claims(id)")
+    .eq("status", "deleted")
+    .is("purged_at", null)
+    .not("profiles.withdrawn_at", "is", null)
+    .limit(500);
+  // 마이그레이션이 아직 적용되지 않았으면 건너뛰어요
+  if (res.error) return console.log(`탈퇴 회원 파일 정리를 건너뛰었어요: ${res.error.message}`);
+  for (const game of res.data) {
+    if (game.copyright_claims.length) continue;
+    try {
+      await removeFiles(BUCKET, `games/${game.id}/`);
+      await removeFiles(BUCKET, `thumbnails/${game.id}/`);
+      for (const bucket of new Set([uploadBucket(), BUCKET])) await removeFiles(bucket, `uploads/${game.id}/`);
+      const now = new Date().toISOString();
+      await must(supabase.from("games").update({ purged_at: now, files_removed_at: now }).eq("id", game.id));
+      console.log(`· ${game.id} 탈퇴한 회원의 파일을 지웠어요`);
+    } catch (err) {
+      failed = true;
+      console.error(`  ! ${game.id} 탈퇴 회원 파일 정리 실패: ${err.message ?? err}`);
+    }
   }
 }
 
@@ -166,7 +193,7 @@ async function syncTakedowns() {
   for (const game of down.data) {
     try {
       await originalOf(game);
-      await removePublicFiles(`games/${game.id}/`);
+      await removeFiles(BUCKET, `games/${game.id}/`);
       await must(supabase.from("games").update({ files_removed_at: new Date().toISOString() }).eq("id", game.id));
       console.log(`· ${game.id} 내려간 게임의 공개 파일을 지웠어요`);
     } catch (err) {
@@ -194,6 +221,7 @@ async function runOnce() {
   const origin = process.env.NEXT_PUBLIC_GAME_ORIGIN?.replace(/\/+$/, "");
   if (origin) await supabase.from("app_settings").upsert({ key: "game_origin", value: origin });
 
+  await purgeWithdrawn();
   await syncTakedowns();
 
   const data = await must(
