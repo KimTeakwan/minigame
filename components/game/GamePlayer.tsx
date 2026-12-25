@@ -176,7 +176,7 @@ export default function GamePlayer({
     <div className="-mx-6 flex flex-col sm:mx-0">
       {/* 게임은 별도 도메인에서, allow-same-origin 없이 실행돼요. 로그인 쿠키에 접근할 수 없어요. */}
       {/* 휴대폰 세로에서는 16:9로 두면 342×192밖에 안 돼서, 화면 폭을 다 쓰고 세로로 길게 보여줘요 */}
-      <div className={expanded ? "fixed inset-0 z-50 flex flex-col bg-ink" : "-mx-6 sm:mx-0"}>
+      <div className={expanded ? "fixed inset-0 z-50 flex flex-col bg-ink" : ""}>
         {expanded && (
           <button
             type="button"
@@ -199,7 +199,7 @@ export default function GamePlayer({
           }
         />
       </div>
-      <div className={`flex flex-wrap items-center justify-between gap-2 bg-[#23232A] px-3 py-2.5 ${multiplayer ? "" : "rounded-b-2xl"}`}>
+      <div className={`flex flex-wrap items-center justify-between gap-2 bg-[#23232A] px-3 py-2.5 ${multiplayer ? "" : "sm:rounded-b-2xl"}`}>
         <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
@@ -259,7 +259,7 @@ export default function GamePlayer({
       </div>
 
       {multiplayer && (
-        <div className="flex flex-wrap items-center justify-between gap-3 rounded-b-2xl border-t border-[#33333B] bg-[#1B1B21] px-3 py-2.5 text-white">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[#33333B] sm:rounded-b-2xl bg-[#1B1B21] px-3 py-2.5 text-white">
           <div className="flex min-w-0 flex-wrap items-center gap-2">
             <span className="text-sm font-bold">
               {room.status === "joined"
@@ -309,7 +309,7 @@ export default function GamePlayer({
       )}
 
       {notice && (
-        <p role="status" className="m-0 mt-2 text-sm text-body">
+        <p role="status" className="m-0 mt-2 px-6 text-sm text-body sm:px-0">
           {notice}
         </p>
       )}
