@@ -97,8 +97,15 @@ export default function GamePlayer({
         const playId = playIdRef.current;
         if (!playId) return;
         playIdRef.current = null; // 한 플레이에 점수 하나
-        const { error } = await supabase.rpc("submit_score", { p_play_id: playId, p_score: msg.score });
-        setNotice(error ? `점수를 저장하지 못했어요: ${error.message}` : `점수 ${msg.score.toLocaleString()}점이 기록됐어요`);
+        const { data: listed, error } = await supabase.rpc("submit_score", { p_play_id: playId, p_score: msg.score });
+        const points = `점수 ${msg.score.toLocaleString()}점`;
+        setNotice(
+          error
+            ? `점수를 저장하지 못했어요: ${error.message}`
+            : listed === false
+              ? `${points}은 확인한 뒤에 리더보드에 올라가요`
+              : `${points}이 기록됐어요`,
+        );
         window.dispatchEvent(new Event("leaderboard:updated"));
       }
     }

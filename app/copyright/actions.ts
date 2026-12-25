@@ -22,7 +22,7 @@ export async function fileCopyrightClaim(_prev: ClaimState, formData: FormData):
   });
 
   if (error) {
-    return { ok: false, message: error.code === "23503" ? "해당 게임을 찾을 수 없어요" : "접수하지 못했어요. 잠시 뒤 다시 시도해주세요." };
+    return { ok: false, message: error.code === "23503" ? "해당 게임을 찾을 수 없어요" : error.code === "P0001" ? error.message : "접수하지 못했어요. 잠시 뒤 다시 시도해주세요." };
   }
   return { ok: true, message: null };
 }

@@ -47,12 +47,17 @@ export default async function ProfilePage({ params, searchParams }: { params: Pa
 
   const { data: profile } = await supabase
     .from("profiles")
-    .select("id,nickname,bio,created_at,status,strike_count,suspended_until,is_official")
+    .select("id,nickname,bio,created_at,is_official")
     .eq("nickname", nickname)
     .maybeSingle();
   if (!profile) notFound();
 
   const isOwner = user?.id === profile.id;
+  // 정지·경고 정보는 본인 것만 읽어요
+  const { data: mine } = isOwner
+    ? await supabase.rpc("my_profile").maybeSingle<{ status: string; strike_count: number; suspended_until: string | null }>()
+    : { data: null };
+
   const sortCol = sort === "latest" ? "created_at" : sort === "likes" ? "like_count" : "play_count";
 
   const [publicRes, ownRes] = await Promise.all([
@@ -78,12 +83,12 @@ export default async function ProfilePage({ params, searchParams }: { params: Pa
   const sortHref = (s: SortKey) => `/users/${encodeURIComponent(nickname)}?sort=${s}`;
 
   const statusLine =
-    profile.status === "banned"
+    mine?.status === "banned"
       ? { label: "이용 정지", tone: "bg-accent-soft text-accent-ink" }
-      : profile.status === "suspended" && profile.suspended_until && new Date(profile.suspended_until) > new Date()
-        ? { label: `업로드 정지 · ${new Date(profile.suspended_until).toLocaleDateString("ko-KR")}까지`, tone: "bg-accent-soft text-accent-ink" }
-        : profile.strike_count > 0
-          ? { label: `경고 ${profile.strike_count}회`, tone: "bg-[#FFF0C2] text-[#854D0E]" }
+      : mine?.status === "suspended" && mine.suspended_until && new Date(mine.suspended_until) > new Date()
+        ? { label: `업로드 정지 · ${new Date(mine.suspended_until).toLocaleDateString("ko-KR")}까지`, tone: "bg-accent-soft text-accent-ink" }
+        : mine && mine.strike_count > 0
+          ? { label: `경고 ${mine.strike_count}회`, tone: "bg-[#FFF0C2] text-[#854D0E]" }
           : { label: "정상", tone: "bg-[#DDF1DA] text-[#166534]" };
 
   return (

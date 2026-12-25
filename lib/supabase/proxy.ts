@@ -53,13 +53,10 @@ export async function updateSession(request: NextRequest) {
   }
 
   if (user && !matches(path, ONBOARDING_PATHS)) {
-    const { data: profile } = await supabase
-      .from("profiles")
-      .select("nickname, age_confirmed")
-      .eq("id", user.id)
-      .maybeSingle();
+    const { data: profile, error } = await supabase.rpc("my_profile").maybeSingle<{ nickname: string | null; age_confirmed: boolean | null }>();
 
-    if (!profile?.nickname || !profile.age_confirmed) {
+    // 조회 자체가 실패하면 보내지 않아요 (DB와 배포 시점이 어긋날 때 무한 이동 방지)
+    if (!error && (!profile?.nickname || !profile.age_confirmed)) {
       const url = request.nextUrl.clone();
       url.pathname = "/onboarding";
       url.search = "";
