@@ -27,7 +27,7 @@ const FILTERS = [
   {
     key: "system",
     label: "운영 알림",
-    types: ["review_passed", "review_failed", "hidden_by_reports", "game_restored", "game_removed", "strike", "copyright_takedown", "copyright_restored"],
+    types: ["review_passed", "review_failed", "hidden_by_reports", "game_restored", "game_removed", "strike", "copyright_takedown", "copyright_restored", "admin_report", "admin_claim"],
   },
 ];
 
@@ -70,6 +70,10 @@ function describe(n: Row): { strong: string; text: string } {
       };
     case "copyright_restored":
       return { strong: game, text: "이(가) 저작권 신고 처리 후 다시 공개됐어요." };
+    case "admin_report":
+      return { strong: "신고 접수", text: ` · ${game}${n.count > 1 ? ` (${n.count}건)` : ""}` };
+    case "admin_claim":
+      return { strong: "저작권 신고 접수", text: ` · ${game}` };
     case "strike":
       return { strong: "계정 제재", text: ` · ${n.message ?? ""}` };
     default:
@@ -146,6 +150,11 @@ export default async function NotificationsPage({ searchParams }: { searchParams
                     {n.game_id && (
                       <Link href={`/games/${n.game_id}`} className="inline-flex h-9 items-center rounded-full border border-line-strong bg-surface px-3.5 text-[13px] font-medium text-ink no-underline">
                         게임 보기
+                      </Link>
+                    )}
+                    {(n.type === "admin_report" || n.type === "admin_claim") && (
+                      <Link href={`/admin?tab=${n.type === "admin_claim" ? "copyright" : "reports"}`} className="inline-flex h-9 items-center rounded-full bg-ink px-3.5 text-[13px] font-bold text-white no-underline">
+                        처리하기
                       </Link>
                     )}
                     {n.type === "review_failed" && n.game_id && (

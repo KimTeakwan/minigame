@@ -22,7 +22,9 @@ export default async function UploadPage({ searchParams }: { searchParams: Searc
   if (!user) redirect("/login?next=/upload");
 
   const [profileRes, categoriesRes, todayRes, gameRes] = await Promise.all([
-    supabase.from("profiles").select("nickname,status,suspended_until,role,is_official").eq("id", user.id).single(),
+    supabase
+      .rpc("my_profile")
+      .single<{ nickname: string; status: string; suspended_until: string | null; role: string; is_official: boolean }>(),
     supabase.from("categories").select("id,name").order("sort_order"),
     supabase
       .from("game_versions")

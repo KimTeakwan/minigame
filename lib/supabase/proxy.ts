@@ -53,11 +53,7 @@ export async function updateSession(request: NextRequest) {
   }
 
   if (user && !matches(path, ONBOARDING_PATHS)) {
-    const { data: profile } = await supabase
-      .from("profiles")
-      .select("nickname, age_confirmed")
-      .eq("id", user.id)
-      .maybeSingle();
+    const { data: profile } = await supabase.rpc("my_profile").maybeSingle<{ nickname: string | null; age_confirmed: boolean | null }>();
 
     if (!profile?.nickname || !profile.age_confirmed) {
       const url = request.nextUrl.clone();

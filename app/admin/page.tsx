@@ -9,6 +9,7 @@ import {
   renameCategory,
   resolveCommentReports,
   resolveGameReports,
+  resolveScore,
   setUserStatus,
   updateCopyrightClaim,
 } from "./actions";
@@ -44,7 +45,7 @@ export default async function AdminPage({ searchParams }: { searchParams: Search
   const {
     data: { user },
   } = await supabase.auth.getUser();
-  const { data: me } = await supabase.from("profiles").select("role").eq("id", user?.id ?? "").maybeSingle();
+  const { data: me } = await supabase.rpc("my_profile").maybeSingle<{ role: string }>();
   if (me?.role !== "admin") notFound();
 
   return (
@@ -76,7 +77,8 @@ export default async function AdminPage({ searchParams }: { searchParams: Search
 
 async function Dashboard() {
   const supabase = await createClient();
-  const { data } = await supabase.rpc("admin_stats");
+  const [{ data }, { data: playtime }] = await Promise.all([supabase.rpc("admin_stats"), supabase.rpc("admin_playtime", { p_days: 30 })]);
+  const games = (playtime ?? []) as { game_id: string; title: string; players: number; plays: number; avg_seconds: number }[];
   const s = (data ?? {}) as Record<string, number>;
   const tiles = [
     ["전체 가입자", s.users],
@@ -96,14 +98,36 @@ async function Dashboard() {
           </div>
         ))}
       </div>
-      <p className="m-0 text-[13px] text-muted">일별 추이 차트는 데이터가 쌓이면 추가할 자리예요.</p>
+      <div className="overflow-x-auto rounded-xl border border-line bg-surface">
+        <table className="w-full min-w-[520px] border-collapse text-sm">
+          <caption className="px-4 py-3 text-left font-bold">게임별 플레이 (최근 30일)</caption>
+          <thead className="bg-ground text-body">
+            <tr>
+              <th scope="col" className={th}>게임</th>
+              <th scope="col" className={th}>플레이한 사람</th>
+              <th scope="col" className={th}>플레이 수</th>
+              <th scope="col" className={th}>평균 시간</th>
+            </tr>
+          </thead>
+          <tbody>
+            {games.map((g) => (
+              <tr key={g.game_id} className="border-t border-[#EFEEE8]">
+                <td className={td}>{g.title}</td>
+                <td className={td}>{g.players}</td>
+                <td className={td}>{g.plays}</td>
+                <td className={td}>{Math.floor(g.avg_seconds / 60)}분 {g.avg_seconds % 60}초</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
     </>
   );
 }
 
 async function Reports() {
   const supabase = await createClient();
-  const [{ data }, { count: flagged }] = await Promise.all([
+  const [{ data }, { data: flaggedData }] = await Promise.all([
     supabase
       .from("reports")
       .select(
@@ -111,7 +135,12 @@ async function Reports() {
       )
       .eq("status", "open")
       .order("created_at"),
-    supabase.from("scores").select("id", { count: "exact", head: true }).eq("flagged", true),
+    supabase
+      .from("scores")
+      .select("id,score,created_at,game:games(title),player:profiles!scores_user_id_fkey(nickname)")
+      .eq("flagged", true)
+      .order("created_at")
+      .limit(50),
   ]);
 
   // 같은 대상에 들어온 신고를 한 줄로 묶어요
@@ -128,6 +157,7 @@ async function Reports() {
     groups.set(key, g);
   }
   const rows = [...groups.values()];
+  const flagged = (flaggedData ?? []) as any[];
 
   return (
     <>
@@ -188,9 +218,20 @@ async function Reports() {
         </table>
       </div>
       <p className="m-0 text-[13px] text-muted">게임을 삭제하면 업로더 제재 횟수가 1 올라가요 (1회 경고 → 2회 업로드 7일 정지 → 3회 영구 정지).</p>
-      <p className="m-0 rounded-xl border border-line bg-surface px-5 py-4 text-sm">
-        비정상 리더보드 점수 <strong>{flagged ?? 0}건</strong> · Supabase 대시보드의 scores 테이블에서 flagged = true 인 줄을 검토하세요.
-      </p>
+      <section className="flex flex-col gap-2 rounded-xl border border-line bg-surface px-5 py-4 text-sm">
+        <h2 className="m-0 text-base font-bold">확인이 필요한 리더보드 점수 {flagged.length}건</h2>
+        {flagged.length === 0 && <p className="m-0 text-muted">확인할 점수가 없어요</p>}
+        {flagged.map((f) => (
+          <form key={f.id} action={resolveScore} className="flex flex-wrap items-center gap-2">
+            <input type="hidden" name="scoreId" value={f.id} />
+            <span className="min-w-0 flex-1">
+              {f.game?.title ?? "게임"} · {f.player?.nickname ?? "알 수 없음"} · <strong>{f.score.toLocaleString()}점</strong>
+            </span>
+            <button type="submit" name="keep" value="true" className={btn}>인정</button>
+            <button type="submit" name="keep" value="false" className={btnDanger}>삭제</button>
+          </form>
+        ))}
+      </section>
     </>
   );
 }
@@ -295,13 +336,7 @@ async function Copyright() {
 
 async function Users({ q }: { q?: string }) {
   const supabase = await createClient();
-  let query = supabase
-    .from("profiles")
-    .select("id,nickname,role,status,strike_count,suspended_until,created_at")
-    .order("created_at", { ascending: false })
-    .limit(50);
-  if (q) query = query.ilike("nickname", `%${q.replace(/[%_]/g, "")}%`);
-  const { data } = await query;
+  const { data } = await supabase.rpc("admin_list_users", { p_query: q ?? null });
   const rows = (data ?? []) as any[];
 
   return (

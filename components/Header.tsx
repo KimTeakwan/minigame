@@ -14,7 +14,7 @@ export default async function Header() {
 
   if (user) {
     const [{ data: profile }, { count }, { data: live }] = await Promise.all([
-      supabase.from("profiles").select("nickname, role").eq("id", user.id).maybeSingle(),
+      supabase.rpc("my_profile").maybeSingle<{ nickname: string | null; role: string }>(),
       supabase
         .from("notifications")
         .select("id", { count: "exact", head: true })

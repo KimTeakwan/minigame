@@ -23,6 +23,15 @@ export async function resolveCommentReports(formData: FormData) {
   revalidatePath("/admin");
 }
 
+export async function resolveScore(formData: FormData) {
+  const supabase = await createClient();
+  await supabase.rpc("admin_resolve_score", {
+    p_score_id: String(formData.get("scoreId")),
+    p_keep: formData.get("keep") === "true",
+  });
+  revalidatePath("/admin");
+}
+
 export async function updateCopyrightClaim(formData: FormData) {
   const supabase = await createClient();
   const due = String(formData.get("due") ?? "");
