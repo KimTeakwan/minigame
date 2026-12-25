@@ -1,5 +1,6 @@
-import { NextResponse } from "next/server";
+import { NextResponse, after } from "next/server";
 import { createClient } from "@/lib/supabase/server";
+import { requestReview } from "@/lib/request-review";
 
 // 업로드 3단계: R2에 파일을 다 올린 뒤 호출 → 자동 검사 대기열에 들어가요
 export async function POST(request: Request) {
@@ -25,6 +26,9 @@ export async function POST(request: Request) {
     p_thumbnail_url: safeThumb,
   });
   if (error) return NextResponse.json({ error: error.message }, { status: 400 });
+
+  // 예약 실행을 기다리지 않게 검수를 바로 불러요 (응답을 보낸 뒤에)
+  after(requestReview);
 
   return NextResponse.json({ ok: true });
 }
