@@ -71,14 +71,16 @@ async function must(query) {
 
 const RETRY_LIMIT_MS = 24 * 60 * 60 * 1000;
 let failed = false;
+const DOWN = ["deleted", "hidden_copyright"];
 
 async function processOne(v) {
   console.log(`· ${v.game_id} v${v.version_number} 검사 시작`);
   let game;
+  let saved = false; // 게임이 새 버전으로 바뀐 뒤에는 탈락시키지 않아요
   try {
-    game = await must(supabase.from("games").select("id,uploader_id,status").eq("id", v.game_id).single());
+    game = await must(supabase.from("games").select("*").eq("id", v.game_id).single());
     // 내려간 게임의 새 버전은 공개 버킷에 올리지 않고 대기열에 둬요 (재게시되면 그때 검사해요)
-    if (["deleted", "hidden_copyright"].includes(game.status)) return;
+    if (DOWN.includes(game.status)) return;
 
     const files = extract(v.upload_key, await downloadUpload(r2, v.upload_key));
     scan(files);
@@ -86,21 +88,36 @@ async function processOne(v) {
 
     // 신고 때문에 내려간 게임은 새 버전이 통과해도 공개 상태로 돌리지 않아요
     const nextStatus = ["pending", "published", "rejected", "uploading"].includes(game.status) ? "published" : game.status;
-    await must(
+    // 검사하는 동안 상태가 바뀌었으면(저작권 신고 등) 덮어쓰지 않아요
+    const updated = await must(
       supabase
         .from("games")
-        .update({ storage_path: storagePath, current_version: v.version_number, status: nextStatus, reject_reason: null, updated_at: new Date().toISOString() })
-        .eq("id", v.game_id),
+        .update({
+          storage_path: storagePath, current_version: v.version_number, status: nextStatus, reject_reason: null, updated_at: new Date().toISOString(),
+          ...("files_removed_at" in game ? { files_removed_at: null } : {}),
+        })
+        .eq("id", v.game_id)
+        .eq("status", game.status)
+        .select("id"),
     );
+    if (!updated.length) {
+      const now = await must(supabase.from("games").select("status").eq("id", v.game_id).single());
+      if (DOWN.includes(now.status)) await removePublicFiles(`${storagePath}/`);
+      return console.log("  검사 중에 게임 상태가 바뀌었어요. 다음 실행 때 다시 해요");
+    }
+    saved = true;
     // 게임을 먼저 바꾸고 마지막에 '통과'로 표시해요. 중간에 끊기면 대기 상태로 남아 다시 해요.
     await must(supabase.from("game_versions").update({ status: "passed", reviewed_at: new Date().toISOString() }).eq("id", v.id));
     await must(supabase.from("notifications").insert({ user_id: game.uploader_id, type: "review_passed", game_id: v.game_id }));
     console.log(`  ✓ 통과 → ${storagePath}`);
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
-    const expired = Date.now() - new Date(v.created_at).getTime() > RETRY_LIMIT_MS;
-    if (!(err instanceof ReviewError) && !(expired && game)) {
+    // 일시적인 오류는 '처음 실패한 때'부터 하루가 지나야 탈락이에요
+    const firstFailed = v.first_failed_at ? new Date(v.first_failed_at).getTime() : null;
+    const expired = firstFailed !== null && Date.now() - firstFailed > RETRY_LIMIT_MS;
+    if (saved || (!(err instanceof ReviewError) && !(expired && game))) {
       failed = true;
+      if (!saved && !firstFailed) await supabase.from("game_versions").update({ first_failed_at: new Date().toISOString() }).eq("id", v.id);
       console.error(`  ! 검사를 마치지 못했어요. 다음 실행 때 다시 해요: ${message}`);
       return;
     }
@@ -141,10 +158,10 @@ async function syncTakedowns() {
     .in("status", ["hidden_copyright", "deleted"])
     .is("files_removed_at", null)
     .not("storage_path", "is", null)
-    .limit(20);
+    .limit(500);
   // 마이그레이션이 아직 적용되지 않았으면 건너뛰어요
   if (down.error) return console.log(`내린 게임 파일 정리를 건너뛰었어요: ${down.error.message}`);
-  const restored = await must(supabase.from("games").select(columns).eq("status", "published").not("files_removed_at", "is", null).limit(20));
+  const restored = await must(supabase.from("games").select(columns).eq("status", "published").not("files_removed_at", "is", null).limit(500));
 
   for (const game of down.data) {
     try {
@@ -160,7 +177,9 @@ async function syncTakedowns() {
   for (const game of restored) {
     try {
       const original = await originalOf(game);
-      await publish(game.id, game.current_version, extract(original.key, original.bytes));
+      const files = extract(original.key, original.bytes);
+      scan(files); // 업로드 주소가 살아 있는 동안 원본이 바뀌었을 수 있어요
+      await publish(game.id, game.current_version, files);
       await must(supabase.from("games").update({ files_removed_at: null }).eq("id", game.id));
       console.log(`· ${game.id} 재게시된 게임의 파일을 되살렸어요`);
     } catch (err) {
@@ -180,7 +199,7 @@ async function runOnce() {
   const data = await must(
     supabase
       .from("game_versions")
-      .select("id,game_id,version_number,upload_key,created_at,games!inner(status)")
+      .select("*,games!inner(status)")
       .eq("status", "pending")
       .not("games.status", "in", "(deleted,hidden_copyright)")
       .order("created_at")

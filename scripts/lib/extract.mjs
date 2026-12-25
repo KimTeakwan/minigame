@@ -23,7 +23,8 @@ export function extract(key, bytes, { maxBytes = MAX_UNZIPPED_BYTES, maxFiles = 
       filter: (f) => {
         if (skip(f.name)) return false;
         if (++count > maxFiles) throw new ReviewError(`파일이 너무 많아요 (최대 ${maxFiles}개)`);
-        total += f.originalSize;
+        // 압축 없이 담은 파일은 적힌 원래 크기와 상관없이 size 만큼 복사돼서 둘 중 큰 값을 세요
+        total += Math.max(f.originalSize, f.size);
         if (total > maxBytes) throw new ReviewError("압축을 푼 크기가 너무 커요");
         return true;
       },
