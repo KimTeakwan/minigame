@@ -1,6 +1,8 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
+import { after } from "next/server";
+import { requestReview } from "@/lib/request-review";
 import { createClient } from "@/lib/supabase/server";
 
 // 관리자 작업. 권한 확인은 DB 함수 안(is_admin)에서도 한 번 더 해요.
@@ -11,6 +13,7 @@ export async function resolveGameReports(formData: FormData) {
     p_game_id: String(formData.get("gameId")),
     p_remove: formData.get("remove") === "true",
   });
+  after(requestReview); // 내리거나 되살린 게임의 파일을 바로 맞춰요
   revalidatePath("/admin");
 }
 
@@ -31,6 +34,7 @@ export async function updateCopyrightClaim(formData: FormData) {
     p_status: String(formData.get("status")),
     p_due: due || null,
   });
+  after(requestReview); // 내리거나 되살린 게임의 파일을 바로 맞춰요
   revalidatePath("/admin");
 }
 
