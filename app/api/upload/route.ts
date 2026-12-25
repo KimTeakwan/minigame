@@ -80,7 +80,7 @@ export async function POST(request: Request) {
     const ext = body.thumbnail.type.split("/")[1].replace("jpeg", "jpg");
     const key = `thumbnails/${row.game_id}/v${row.version_number}.${ext}`;
     thumbnailUploadUrl = await createUploadUrl(key, body.thumbnail.type, body.thumbnail.size);
-    thumbnailPublicUrl = `${process.env.NEXT_PUBLIC_GAME_ORIGIN}/${key}`;
+    thumbnailPublicUrl = `${process.env.NEXT_PUBLIC_GAME_ORIGIN?.replace(/\/+$/, "")}/${key}`;
   }
 
   return NextResponse.json({
