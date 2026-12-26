@@ -545,7 +545,7 @@ const NEW_PARTS = [
 ];
 const SIZES = [[2, 2, 3, 3, 4], [2, 3, 3, 3, 4, 4], [2, 3, 3, 3, 4, 4], [2, 3, 3, 3, 4, 4, 4], [3, 3, 3, 4, 4, 4, 4]];
 const BOSSES = [
-  { name: "골목대장 곰", tip: "하나, 둘, 셋! 박자에 맞춰요", mix: ["직구", "빠른 공"], hp: 10 },
+  { name: "골목대장 곰", tip: "하나, 둘, 셋! 박자에 맞춰요", mix: ["직구", "빠른 공"], hp: 14 },
   { name: "두더지 투수", tip: "흙더미를 따라 봐요", mix: ["통통 공"], hp: 12 },
   { name: "갈매기", tip: "높은 데서 뚝! 바람도 바뀌어요", mix: ["바람", "수비수"], hp: 14 },
   { name: "문어", tip: "그림자 있는 공만 진짜예요", mix: ["느린 공", "멈칫 공"], hp: 16 },
@@ -593,31 +593,36 @@ const STAGES = (() => {
   return out;
 })();
 
-/* --- 구역별 곡 (32칸 반복) --- */
+/* --- 구역별 곡 (64칸 반복: 앞 32칸은 주제, 뒤 32칸은 받아치는 가락) --- */
 const seq = (s) => s.trim().split(/\s+/).map((v) => (v === "." ? 0 : Number(v)));
 const SONGS = [
-  { bpm: 116, steps: 32, type: "square", // 골목: 통통 밝은 곡
-    bass: seq("48 . . 48 55 . . . 53 . . 53 55 . . . 45 . . 45 52 . . . 53 . . . 55 . 55 ."),
-    lead: seq("72 . 76 79 . 76 . . 77 . 81 . 79 . . . 76 . 72 76 . 81 . . 79 . 77 74 72 . . ."),
-    drum: seq("1 . 2 . 1 . 2 . 1 . 2 . 1 . 2 2 1 . 2 . 1 . 2 . 1 . 2 . 1 1 2 2") },
-  { bpm: 108, steps: 32, type: "square", // 운동장: 행진
-    bass: seq("43 . 50 . 43 . 50 . 48 . 55 . 48 . 55 . 45 . 52 . 50 . 57 . 43 . 50 . 43 . 43 ."),
-    lead: seq("74 . . 74 79 . 83 . 81 . 79 . 76 . . . 72 . . 72 76 . 81 . 79 . 78 . 79 . . ."),
-    drum: seq("1 . 2 2 1 . 2 . 1 . 2 2 1 . 2 . 1 . 2 2 1 . 2 . 1 1 2 1 1 . 2 .") },
-  { bpm: 92, steps: 32, type: "triangle", // 강변: 살랑살랑
-    bass: seq("41 . . . 48 . . . 45 . . . 48 . . . 46 . . . 53 . . . 48 . . . 52 . . ."),
-    lead: seq("77 . . 81 . . 84 . 82 . 81 . 77 . . . 74 . . 77 . . 82 . 81 . 79 . 76 . . ."),
-    drum: seq("1 . . . 2 . . 2 1 . . . 2 . . . 1 . . . 2 . . 2 1 . . . 2 . 2 .") },
-  { bpm: 120, steps: 32, type: "sawtooth", // 시장: 흥겨운 장터 (다섯 음)
-    bass: seq("45 . . 45 . . 52 . 45 . . 45 . . 52 . 43 . . 43 . . 50 . 45 . . 52 . . 45 ."),
-    lead: seq("69 . . 72 74 . 76 . 79 . 76 . 74 . 72 . 74 . . 76 74 . 72 . 69 . 67 . 69 . . ."),
-    drum: seq("1 . . 2 1 . 2 . 1 . . 2 1 . 2 . 1 . . 2 1 . 2 . 1 . 2 2 1 . 2 2") },
-  { bpm: 132, steps: 32, type: "square", // 경기장: 웅장하고 빠르게
-    bass: seq("45 . 45 45 . 45 45 . 41 . 41 41 . 41 41 . 48 . 48 48 . 48 48 . 43 . 43 43 . 43 47 ."),
-    lead: seq("76 . . 81 . . 84 . 83 . 81 . 77 . . . 79 . . 84 . . 88 . 86 . 84 . 83 . 80 ."),
-    drum: seq("1 . 2 . 1 1 2 . 1 . 2 . 1 1 2 . 1 . 2 . 1 1 2 . 1 . 2 2 1 2 2 2") },
+  { bpm: 116, steps: 64, type: "square", // 골목: 통통 밝은 곡
+    bass: seq("48 . . 48 55 . . . 53 . . 53 55 . . . 45 . . 45 52 . . . 53 . . . 55 . 55 . 53 . . 53 60 . . . 52 . . 52 59 . . . 50 . . 50 57 . . . 55 . 55 . 43 . 47 ."),
+    lead: seq("72 . 76 79 . 76 . . 77 . 81 . 79 . . . 76 . 72 76 . 81 . . 79 . 77 74 72 . . . 81 . . 77 81 . 84 . 83 . 79 . 76 . . . 77 . . 74 77 . 81 . 79 . . 83 86 . 83 ."),
+    drum: seq("1 . 2 . 1 . 2 . 1 . 2 . 1 . 2 2 1 . 2 . 1 . 2 . 1 . 2 . 1 1 2 2 1 . 2 . 1 1 2 . 1 . 2 . 1 1 2 . 1 . 2 . 1 1 2 . 1 2 1 2 1 1 2 2") },
+  { bpm: 108, steps: 64, type: "square", // 운동장: 행진
+    bass: seq("43 . 50 . 43 . 50 . 48 . 55 . 48 . 55 . 45 . 52 . 50 . 57 . 43 . 50 . 43 . 43 . 48 . 55 . 48 . 55 . 47 . 55 . 47 . 55 . 45 . 52 . 45 . 52 . 50 . 50 . 50 52 54 ."),
+    lead: seq("74 . . 74 79 . 83 . 81 . 79 . 76 . . . 72 . . 72 76 . 81 . 79 . 78 . 79 . . . 84 . 83 . 84 . 88 . 86 . . . 79 . . . 81 . 79 . 81 . 84 . 81 . 78 . 74 76 78 ."),
+    drum: seq("1 . 2 2 1 . 2 . 1 . 2 2 1 . 2 . 1 . 2 2 1 . 2 . 1 1 2 1 1 . 2 . 1 . 2 2 1 . 2 . 1 . 2 2 1 . 2 . 1 . 2 2 1 . 2 . 1 1 1 1 2 2 2 2") },
+  { bpm: 92, steps: 64, type: "triangle", // 강변: 살랑살랑
+    bass: seq("41 . . . 48 . . . 45 . . . 48 . . . 46 . . . 53 . . . 48 . . . 52 . . . 50 . . . 57 . . . 45 . . . 52 . . . 46 . . . 50 . . . 48 . . . 48 . 52 ."),
+    lead: seq("77 . . 81 . . 84 . 82 . 81 . 77 . . . 74 . . 77 . . 82 . 81 . 79 . 76 . . . 81 . . . 77 . 81 . 84 . . 88 . . 84 . 86 . . 82 . . 77 . 79 . . . 76 . 79 ."),
+    drum: seq("1 . . . 2 . . 2 1 . . . 2 . . . 1 . . . 2 . . 2 1 . . . 2 . 2 . 1 . . 2 . . 2 . 1 . . 2 . . 2 . 1 . . 2 . . 2 . 1 . 2 . 1 . 2 2") },
+  { bpm: 120, steps: 64, type: "sawtooth", // 시장: 흥겨운 장터 (다섯 음)
+    bass: seq("45 . . 45 . . 52 . 45 . . 45 . . 52 . 43 . . 43 . . 50 . 45 . . 52 . . 45 . 50 . . 50 . . 57 . 48 . . 48 . . 55 . 45 . . 45 . . 52 . 52 . . 52 . . 50 48"),
+    lead: seq("69 . . 72 74 . 76 . 79 . 76 . 74 . 72 . 74 . . 76 74 . 72 . 69 . 67 . 69 . . . 81 . 84 . 81 . 79 . 76 . . 79 76 . 74 . 72 . 74 76 . . 79 . 76 . 74 72 69 . . ."),
+    drum: seq("1 . . 2 1 . 2 . 1 . . 2 1 . 2 . 1 . . 2 1 . 2 . 1 . 2 2 1 . 2 2 1 . 2 2 1 . 2 2 1 . 2 2 1 . 2 2 1 . 2 2 1 . 2 2 1 1 2 1 1 2 2 2") },
+  { bpm: 132, steps: 64, type: "square", // 경기장: 웅장하고 빠르게
+    bass: seq("45 . 45 45 . 45 45 . 41 . 41 41 . 41 41 . 48 . 48 48 . 48 48 . 43 . 43 43 . 43 47 . 50 . 50 50 . 50 50 . 53 . 53 53 . 53 53 . 48 . 48 48 . 48 48 . 52 . 52 52 . 52 56 ."),
+    lead: seq("76 . . 81 . . 84 . 83 . 81 . 77 . . . 79 . . 84 . . 88 . 86 . 84 . 83 . 80 . 86 . . 89 . . 86 . 84 . . 81 . . 84 . 88 . . 84 . . 79 . 83 . 80 . 83 . 88 ."),
+    drum: seq("1 . 2 . 1 1 2 . 1 . 2 . 1 1 2 . 1 . 2 . 1 1 2 . 1 . 2 2 1 2 2 2 1 . 2 1 1 . 2 . 1 . 2 1 1 . 2 . 1 . 2 1 1 . 2 . 1 1 2 1 2 1 2 2") },
 ];
-const BOSS_SONGS = SONGS.map((s) => ({ ...s, bpm: s.bpm * 1.2 }));
+// 보스전은 같은 곡을 1.2배 빠르게, 세 반음 높여서, 낮은 음과 북이 쉬지 않고 몰아치게 바꿔요
+const BOSS_SONGS = SONGS.map((s) => {
+  let root = 0;
+  const bass = s.bass.map((v, i) => { if (v) root = v; return i % 2 ? 0 : root + 3 - (i % 8 === 6 ? 0 : 12); });
+  return { ...s, bpm: s.bpm * 1.2, type: s.type === "square" ? "sawtooth" : "square", bass, lead: s.lead.map((v) => (v ? v + 3 : 0)), drum: s.drum.map((v, i) => (i % 4 === 0 ? 1 : v || (i % 2 ? 0 : 2))) };
+});
 
 /* --- 효과음 8가지 --- */
 const snd = {
@@ -666,7 +671,7 @@ function layout() {
   ringY = gy - 32 * U;
 }
 const slotX = (i) => W * (0.2 + 0.3 * i) - cam * 0.6;
-const pitcherY = () => (def.boss && def.zone === 2 && state !== "title" ? gy - (150 + Math.sin(time * 2) * 8) * U + gullDive() * 70 * U : gy);
+const pitcherY = () => (def.boss && def.zone === 2 && state !== "title" ? hy - (26 + Math.sin(time * 2) * 3 - gullDive() * 16) * U : gy);
 const gullDive = () => (throwT < 0.6 ? Math.sin((throwT / 0.6) * Math.PI) : 0);
 
 /* ===== 진행 ===== */
@@ -725,7 +730,7 @@ function startStage(n) {
   for (const b of balloons) b.on = false;
   if (def.balloon) { balloons[0].on = true; balloons[2].on = true; }
   const place = first ? ` · ${ZONES[def.zone].name}` : "";
-  const t = def.intro || def.boss ? 2.8 : 2.1;
+  const t = n === 1 ? 2.2 : def.intro || def.boss ? 2.8 : 2.1;
   if (def.boss) { banner(`${n}스테이지 · ${BOSSES[def.zone].name}`, BOSSES[def.zone].tip, t); flash(RED, 0.3); shake(6, 0.4); zoomPunch(1.06, 0.4); }
   else banner(`${n}스테이지${place}`, def.intro ? `${def.intro}: ${TIPS[def.intro]}` : def.parts.join(" · "), t);
   if (first && n > 1) flash(CRM, 0.4);
@@ -812,7 +817,7 @@ function placeBall(b) {
   else if (b.kind === "twin") y -= (b.pair ? 34 : 6) * U * arc;
   else if (b.kind === "snake") y += 30 * U * Math.sin(q * TAU * 2.5) * Math.min(1, (1 - q) * 4);
   else if (b.kind === "octo") y -= (8 + b.lane * 42) * U * arc;
-  else if (b.kind === "dive") y = lerp(gy - 150 * U, ringY, Math.pow(q, 1.5));
+  else if (b.kind === "dive") y = lerp(hy - 62 * U, ringY, Math.pow(q, 1.5));
   else if (b.kind === "bounce") {
     if (q < 0.35) y = lerp(start, floor, (q / 0.35) ** 2);
     else if (q < 0.72) { const r = (q - 0.35) / 0.37; y = floor - 74 * U * 4 * r * (1 - r); }
@@ -842,7 +847,9 @@ function swing() {
     if (!c.done && progress(c) > 0.3 && Math.abs(d) < Math.abs(e)) { b = c; e = d; }
   }
   if (!b) { noise(0.1, 0.03, 0, 2500); return; } // 연습 스윙 (벌점 없음)
-  const w = windows(), a = Math.abs(e);
+  const w = windows(), first = stage === 1 && volleyNo === 1; // 첫 공은 연습 삼아 후하게: 빨라도 벌점 없고, 맞으면 홈런이에요
+  let a = Math.abs(e);
+  if (first) { if (a > w.foul) { snd.whiff(); return say("조금 더 기다려요!", CRM); } a = Math.min(a, w.perfect); }
   if (b.fake) { for (const c of balls) c.done = "gone"; wait = []; return whiff("가짜 공이었어요!"); }
   if (a > w.foul) { b.done = "whiff"; return whiff("헛스윙! 조금 빨랐어요"); }
   b.done = "hit";
@@ -1305,6 +1312,8 @@ function drawOutfield() {
     line(x, y + 10 * s, x + Math.sin(time * 7) * 5 * s, y + 25 * s, 3 * s, RED);
     poly(shade(YEL, -0.5), x, y - 15 * s, x + 25 * s, y, x, y + 13 * s, x - 25 * s, y); poly(YEL, x, y - 12 * s, x + 20 * s, y, x, y + 10 * s, x - 20 * s, y); poly(shade(YEL, 0.4), x, y - 12 * s, x, y + 10 * s, x - 20 * s, y); eyes(x, y - 1 * s, 7 * s, 0, 0, 0, 10 * s);
   }
+}
+function drawFielder() { // 갈매기보다 앞에 그려야 토끼가 어디를 지키는지 보여요
   if (def.fielder) { const x = lerp(slotX(0), slotX(2), fielderX / 2), y = hy + 22 * U; groundShadow(x, y, 32 * U); at(x, y, U * 0.72, drawRabbit); }
 }
 function drawRing() {
@@ -1406,7 +1415,7 @@ function draw() {
   if (state === "ending" || (state === "over" && won)) { beginShake(); drawEnding(); endShake(); if (state === "over") drawResult(); return; }
   beginShake();
   drawScene(def.zone);
-  drawOutfield(); drawPitcher(); drawRing();
+  drawOutfield(); drawPitcher(); drawFielder(); drawRing();
   if (duck.mood === "sad" || duck.mood === "spin") { drawDuck(); for (const b of balls) drawBall(b); } else { for (const b of balls) drawBall(b); drawDuck(); }
   drawFlies();
   endShake();
