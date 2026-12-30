@@ -509,18 +509,22 @@ const sfx = {
 function midi(n) { return 440 * Math.pow(2, (n - 69) / 12); }
 // 반복 곡: 박자마다 조금 앞서 음을 예약해요. 탭을 바꿨다 돌아오면 밀린 박자는 건너뛰어요.
 const music = {
-  on: false, song: null, step: 0, next: 0,
+  on: false, song: null, step: 0, next: 0, rich: false, fast: false,
   start(song) { this.song = song; this.on = true; this.step = 0; this.next = 0; },
   stop() { this.on = false; },
   update() {
     if (!audio) return;
     if (!this.on || muted || this.next < audio.currentTime) { this.next = audio.currentTime + 0.05; if (!this.on || muted) return; }
-    const sp = 60 / this.song.bpm / 4; // 한 칸 = 16분음표
+    const sp = 60 / (this.song.bpm * (this.fast ? 1.1 : 1)) / 4; // 한 칸 = 16분음표 (fast: 해가 질 때 조금 빠르게)
     while (this.next < audio.currentTime + 0.12) {
       const i = this.step % this.song.steps, when = this.next - audio.currentTime, s = this.song;
       if (s.bass && s.bass[i]) tone(midi(s.bass[i]), sp * 1.8, "triangle", 0.05, 0, when);
-      if (s.lead && s.lead[i]) tone(midi(s.lead[i]), sp * 0.9, s.type || "square", 0.022, 0, when);
-      if (s.drum && s.drum[i]) noise(0.05, 0.045, when, s.drum[i] > 1 ? 4000 : 1200);
+      if (s.lead && s.lead[i]) { // 가락은 짧은 메아리를 붙여 덜 메마르게
+        const v = s.type === "square" ? 0.022 : 0.05; tone(midi(s.lead[i]), sp * 1.7, s.type || "square", v, 0, when); tone(midi(s.lead[i]), sp * 1.5, "sine", v * 0.35, 0, when + sp * 3);
+      }
+      if (s.pad && s.pad[i]) for (const n of s.pad[i]) tone(midi(n + 12), sp * s.padLen, "triangle", 0.014, 0, when);
+      if (this.rich && s.arp && s.arp[i]) tone(midi(s.arp[i]), sp * 0.9, "triangle", 0.022, 0, when); // rich: 긴 행렬이면 반주가 하나 더
+      if (s.drum && s.drum[i]) { if (s.drum[i] === 3) tone(125, 0.13, "sine", 0.13, 44, when); else noise(s.drum[i] === 2 ? 0.035 : 0.07, s.drum[i] === 2 ? 0.025 : 0.045, when, s.drum[i] === 2 ? 5000 : 1200); }
       this.step++; this.next += sp;
     }
   },
@@ -593,8 +597,8 @@ const zoneStart = (s) => Math.floor((s - 1) / 10) * 10 + 1;
 const diff = (s) => (s - 1) / 49;                         // 0 → 1
 const TEAM = [0, 1.3, 1.6, 2.1, 2.5];                     // 사람 수(혼자면 도우미 포함)에 따른 목표 배수
 function stageTime(s) { return stageOf(s).boss ? 60 : Math.round(55 - 10 * diff(s)); }
-function baseGoal(s) { return s <= 3 ? 2 + s + (s > 2 ? 1 : 0) : Math.round(lerp(8, 24, Math.pow((s - 4) / 46, 0.55))); }
-function stageGoal(s, humans) { return Math.ceil(baseGoal(s) * TEAM[clamp(humans, 1, 4)] * ({ 10: 1.25, 30: 1.25, 50: 1.15 }[s] || 1)); }
+function baseGoal(s) { return s <= 3 ? [5, 7, 9][s - 1] : Math.round(lerp(11, 24, Math.pow((s - 4) / 46, 0.55))); }
+function stageGoal(s, humans) { return Math.ceil(baseGoal(s) * TEAM[clamp(humans, 1, 4)] * ({ 10: 1.25, 30: 1.25, 40: 1.1, 47: 0.95, 48: 0.92, 50: 1.15 }[s] || 1)); }
 function nestPoints(n) { return (10 * n * (n + 1)) / 2; }
 
 /* ---- 강화 카드 ---- */
@@ -717,39 +721,48 @@ function weight(tail) { let n = 0; for (const k of tail) n += k ? 3 : 1; return 
 /* ---- 소리 ---- */
 const SCALE = [0, 2, 4, 5, 7, 9, 11, 12, 14, 16, 17, 19, 21];
 const snd = {
-  attach: (n) => { const f = midi(72 + SCALE[Math.min(12, n)]); tone(f, 0.09, "square", 0.04, f * 1.25); tone(f * 2, 0.05, "sine", 0.03, 0, 0.05); },
-  deliver: (n) => { for (let i = 0; i < Math.min(n, 13); i++) tone(midi(67 + SCALE[i]), 0.12, "triangle", 0.07, 0, i * 0.065); },
-  cut: () => { tone(520, 0.12, "sawtooth", 0.06, 250); tone(430, 0.2, "sawtooth", 0.06, 170, 0.12); noise(0.15, 0.06, 0, 900); },
-  boost: () => { noise(0.28, 0.09, 0, 700); tone(260, 0.16, "sine", 0.06, 620); },
-  warn: () => { tone(880, 0.07, "square", 0.035); tone(880, 0.07, "square", 0.035, 0, 0.13); },
-  clear: () => { for (let i = 0; i < 6; i++) tone([523, 659, 784, 1047, 784, 1047][i], 0.2, "triangle", 0.075, 0, i * 0.1); },
-  boss: () => { tone(150, 0.25, "sawtooth", 0.08, 55); noise(0.18, 0.1, 0, 250); },
-  card: () => { tone(784, 0.1, "triangle", 0.07); tone(1175, 0.22, "triangle", 0.07, 0, 0.09); },
+  attach: (n) => { const f = midi(72 + SCALE[Math.min(12, n)]); tone(f * 0.8, 0.07, "triangle", 0.1, f * 1.3); tone(f * 1.3, 0.09, "sine", 0.07, f, 0.06); noise(0.05, 0.03, 0, 3500); }, // 삑!+물방울
+  deliver: (n) => {
+    const m = Math.min(n, 13); for (let i = 0; i < m; i++) { const f = midi(67 + SCALE[i]); tone(f, 0.13, "triangle", 0.08, 0, i * 0.065); tone(f * 2, 0.06, "sine", 0.035, 0, i * 0.065 + 0.02); }
+    const end = m * 0.065; for (const c of n >= 5 ? [60, 64, 67, 72] : [64, 67]) tone(midi(c + (n >= 8 ? 12 : 0)), n >= 5 ? 0.45 : 0.2, "triangle", 0.05, 0, end); // 많이 데려올수록 넉넉한 화음
+  },
+  cut: () => { for (const q of [[560, 0], [470, 0.13]]) { tone(q[0], 0.12, "sawtooth", 0.05, q[0] * 0.48, q[1]); tone(q[0] * 1.5, 0.09, "square", 0.02, q[0] * 0.8, q[1]); } noise(0.2, 0.06, 0.02, 900); }, // 꽥꽥
+  boost: () => { noise(0.1, 0.1, 0, 400); noise(0.3, 0.07, 0.06, 1800); tone(210, 0.18, "sine", 0.09, 640); tone(880, 0.07, "sine", 0.03, 1500, 0.12); },
+  warn: () => { tone(880, 0.08, "triangle", 0.08); tone(1175, 0.1, "triangle", 0.08, 0, 0.12); },
+  clear: () => { const N = [60, 64, 67, 72, 76, 79]; for (let i = 0; i < 6; i++) tone(midi(N[i] + 12), 0.2, "triangle", 0.07, 0, i * 0.08); for (const c of [60, 64, 67, 72]) tone(midi(c), 0.8, "triangle", 0.045, 0, 0.5); tone(midi(36), 0.4, "sine", 0.12, 0, 0.5); },
+  boss: () => { tone(150, 0.3, "sine", 0.16, 42); tone(210, 0.2, "sawtooth", 0.05, 70, 0.02); noise(0.2, 0.09, 0, 250); },
+  card: () => { for (const q of [[784, 0], [988, 0.06], [1319, 0.12]]) tone(q[0], 0.16, "triangle", 0.06, 0, q[1]); },
 };
+// 곡 5개, 모두 8마디. 마디마다 화음(근음, 3도, 5도)과 가락(8분음표 8개)을 적으면 낮은음·화음·북 겹을 만들어요.
+// bass: 근음을 칠 자리(1 근음, 2 5도, 3 옥타브), drum: 1 북 / 2 심벌 / 3 낮은 북 (16분음표 16칸)
+function compose(o) {
+  const s = { bpm: o.bpm, steps: 128, type: o.type, bass: [], lead: [], drum: [], pad: [], arp: [] };
+  for (let b = 0; b < 8; b++) {
+    const c = o.chords[b];
+    for (let i = 0; i < 16; i++) {
+      const k = +o.bass[i], fill = b === 7 && i > 11;
+      s.bass.push(k ? c[0] + (k === 2 ? 7 : k === 3 ? 12 : 0) : 0); s.lead.push(i % 2 ? 0 : o.lead[b][i / 2]);
+      s.drum.push(fill ? (i % 2 ? 2 : 1) : +o.drum[i]); s.pad.push(i === 0 || (o.stab && i === 8) ? c : 0);
+      s.arp.push(i % 2 === 0 ? [c[1], c[2], c[0] + 12, c[2]][(i / 2) % 4] + 24 : 0);
+    }
+  }
+  s.padLen = o.stab ? 6 : 15; return s;
+}
+const maj = (n) => [n, n + 4, n + 7], min = (n) => [n, n + 3, n + 7];
 const SONGS = [
-  { bpm: 116, steps: 32, type: "square", // 동네 연못: 통통 밝게
-    bass: [48, 0, 0, 55, 0, 0, 52, 0, 53, 0, 0, 57, 0, 0, 55, 0, 48, 0, 0, 55, 0, 0, 52, 0, 50, 0, 0, 55, 0, 0, 43, 0],
-    lead: [72, 0, 76, 0, 79, 0, 0, 76, 77, 0, 81, 0, 79, 0, 0, 0, 76, 0, 79, 0, 84, 0, 0, 79, 77, 0, 74, 0, 72, 0, 0, 0],
-    drum: [1, 0, 0, 0, 2, 0, 0, 0, 1, 0, 1, 0, 2, 0, 0, 0, 1, 0, 0, 0, 2, 0, 0, 0, 1, 0, 1, 0, 2, 0, 2, 0] },
-  { bpm: 132, steps: 32, type: "triangle", // 논두렁: 빠른 장단
-    bass: [45, 0, 0, 45, 0, 0, 52, 0, 45, 0, 0, 45, 0, 0, 55, 0, 50, 0, 0, 50, 0, 0, 57, 0, 52, 0, 0, 52, 0, 0, 40, 0],
-    lead: [81, 0, 0, 79, 76, 0, 74, 0, 76, 0, 0, 72, 69, 0, 0, 0, 74, 0, 0, 76, 79, 0, 81, 0, 76, 0, 79, 0, 81, 0, 0, 0],
-    drum: [1, 0, 0, 1, 2, 0, 1, 0, 1, 0, 0, 1, 2, 0, 2, 0, 1, 0, 0, 1, 2, 0, 1, 0, 1, 0, 0, 1, 2, 2, 2, 0] },
-  { bpm: 118, steps: 32, type: "square", // 갈대 강: 살짝 긴장
-    bass: [40, 0, 40, 0, 47, 0, 0, 0, 40, 0, 40, 0, 48, 0, 0, 0, 38, 0, 38, 0, 45, 0, 0, 0, 40, 0, 40, 0, 47, 0, 46, 0],
-    lead: [71, 0, 0, 0, 72, 0, 71, 0, 67, 0, 0, 0, 64, 0, 0, 0, 69, 0, 0, 0, 71, 0, 69, 0, 66, 0, 0, 63, 64, 0, 0, 0],
-    drum: [1, 0, 2, 0, 0, 0, 2, 0, 1, 0, 2, 0, 0, 0, 2, 0, 1, 0, 2, 0, 0, 0, 2, 0, 1, 0, 2, 0, 1, 1, 2, 0] },
-  { bpm: 92, steps: 32, type: "sine", // 비 오는 호수: 잔잔한 단조
-    bass: [45, 0, 52, 0, 57, 0, 52, 0, 41, 0, 48, 0, 53, 0, 48, 0, 43, 0, 50, 0, 55, 0, 50, 0, 40, 0, 47, 0, 52, 0, 47, 0],
-    lead: [76, 0, 0, 0, 0, 0, 72, 0, 77, 0, 0, 0, 76, 0, 72, 0, 74, 0, 0, 0, 0, 0, 71, 0, 72, 0, 71, 0, 68, 0, 0, 0],
-    drum: [0, 0, 2, 0, 0, 0, 2, 0, 0, 0, 2, 0, 0, 2, 2, 0, 0, 0, 2, 0, 0, 0, 2, 0, 0, 0, 2, 0, 0, 2, 2, 0] },
-  { bpm: 138, steps: 32, type: "triangle", // 겨울 달빛: 반짝이며 빠르게
-    bass: [50, 0, 0, 0, 57, 0, 0, 0, 46, 0, 0, 0, 53, 0, 0, 0, 48, 0, 0, 0, 55, 0, 0, 0, 45, 0, 0, 0, 49, 0, 52, 0],
-    lead: [86, 81, 77, 81, 86, 0, 88, 0, 89, 86, 82, 86, 89, 0, 0, 0, 88, 84, 79, 84, 88, 0, 86, 0, 85, 81, 76, 81, 85, 0, 0, 0],
-    drum: [1, 0, 2, 2, 1, 0, 2, 0, 1, 0, 2, 2, 1, 0, 2, 0, 1, 0, 2, 2, 1, 0, 2, 0, 1, 0, 2, 2, 1, 2, 2, 2] },
+  compose({ bpm: 116, type: "square", stab: true, chords: [maj(48), min(45), maj(41), maj(43), maj(48), min(45), maj(43), maj(48)], bass: "1002001010020030", drum: "3000200030302000", // 동네 연못: 통통 밝게
+    lead: [[72, 76, 79, 0, 76, 79, 84, 0], [81, 79, 76, 0, 72, 0, 76, 0], [77, 81, 84, 81, 77, 0, 76, 74], [74, 0, 79, 0, 83, 81, 79, 0], [72, 76, 79, 0, 84, 83, 84, 0], [81, 0, 84, 81, 76, 0, 72, 0], [74, 77, 76, 74, 71, 74, 79, 0], [72, 0, 76, 0, 72, 0, 0, 0]] }),
+  compose({ bpm: 132, type: "triangle", stab: true, chords: [min(45), min(45), maj(48), maj(50), min(45), maj(43), min(40), min(45)], bass: "1001001010021010", drum: "3001201030012020", // 논두렁: 빠른 장단
+    lead: [[81, 0, 79, 76, 0, 74, 76, 0], [69, 72, 74, 0, 76, 74, 72, 0], [79, 0, 76, 79, 0, 84, 79, 0], [78, 0, 81, 0, 78, 76, 74, 0], [81, 84, 81, 79, 76, 0, 79, 0], [74, 0, 79, 74, 71, 0, 74, 0], [76, 79, 76, 74, 71, 0, 67, 0], [69, 0, 76, 0, 81, 0, 0, 0]] }),
+  compose({ bpm: 118, type: "square", chords: [min(40), min(40), maj(48), maj(50), min(40), min(45), maj(47), min(40)], bass: "1010200010103000", drum: "3020002030200120", // 갈대 강: 살짝 긴장
+    lead: [[71, 0, 0, 72, 71, 0, 67, 0], [64, 0, 67, 0, 71, 0, 0, 0], [72, 0, 0, 74, 72, 0, 67, 0], [69, 0, 74, 0, 78, 0, 76, 74], [76, 0, 0, 78, 79, 0, 76, 0], [72, 0, 76, 0, 81, 0, 79, 0], [78, 0, 75, 0, 71, 0, 75, 0], [76, 0, 71, 0, 64, 0, 0, 0]] }),
+  compose({ bpm: 92, type: "sine", chords: [min(45), maj(41), maj(48), maj(43), min(45), maj(41), maj(40), min(45)], bass: "1000200030002000", drum: "3000002000200020", // 비 오는 호수: 잔잔한 단조
+    lead: [[76, 0, 0, 0, 72, 0, 74, 76], [77, 0, 0, 76, 72, 0, 0, 0], [79, 0, 0, 0, 76, 0, 77, 79], [74, 0, 0, 72, 71, 0, 0, 0], [81, 0, 0, 0, 79, 0, 76, 0], [77, 0, 76, 0, 72, 0, 69, 0], [71, 0, 0, 72, 71, 0, 68, 0], [69, 0, 0, 0, 0, 0, 0, 0]] }),
+  compose({ bpm: 138, type: "triangle", chords: [min(50), maj(46), maj(48), maj(45), min(50), maj(46), maj(45), min(50)], bass: "1000200010003020", drum: "3022102030221022", // 겨울 달빛: 반짝이며 빠르게
+    lead: [[86, 81, 77, 81, 86, 0, 88, 0], [89, 86, 82, 86, 89, 0, 86, 0], [88, 84, 79, 84, 88, 0, 91, 0], [85, 81, 76, 81, 85, 0, 88, 0], [89, 86, 81, 86, 93, 0, 91, 89], [86, 0, 89, 86, 82, 0, 86, 0], [85, 88, 85, 81, 76, 79, 81, 85], [86, 0, 81, 0, 74, 0, 0, 0]] }),
 ];
-// 보스 때는 같은 곡을 15% 빠르게, 쉬는 자리에 낮은 북을 깔아요
-const BOSS_SONGS = SONGS.map((s) => ({ ...s, bpm: Math.round(s.bpm * 1.15), bass: s.bass.map((b, i) => b || (i % 4 === 2 ? 31 : 0)), drum: s.drum.map((d, i) => (i % 4 === 0 ? 1 : d)) }));
+// 보스 때는 같은 곡을 15% 빠르게, 낮은 북과 쉴 새 없는 낮은음을 깔아요
+const BOSS_SONGS = SONGS.map((s) => ({ ...s, bpm: Math.round(s.bpm * 1.15), bass: s.bass.map((b, i) => b || (i % 2 === 0 ? s.pad[Math.floor(i / 16) * 16][0] - (i % 4 ? 0 : 12) : 0)), drum: s.drum.map((d, i) => (i % 4 === 0 ? 3 : i % 8 === 6 ? 1 : d)) }));
 
 /* ---- 화면 효과 (연못 좌표 → 화면 좌표) ---- */
 const cam = { x: 550, y: 470, z: 1 };
@@ -807,7 +820,7 @@ function applyEvent(a) {
 }
 
 /* ---- 헤엄 ---- */
-const swimSpeed = (p) => 190 * (1 + 0.08 * p.cards[0]) * (1 - Math.min(0.25, 0.025 * p.tail.length)) * (p.bot ? 0.7 : 1);
+const swimSpeed = (p) => 190 * (1 + 0.08 * p.cards[0]) * (1 - Math.min(0.3, 0.025 * p.tail.length + 0.015 * Math.max(0, p.tail.length - 6))) * (p.bot ? 0.7 : 1);
 const force = { x: 0, y: 0, ice: false };
 function forces(x, y) {
   force.x = force.y = 0; force.ice = false;
@@ -932,12 +945,12 @@ function addDuck(x, y, k, vx = 0, vy = 0, lock = 0) {
 }
 function maxFree() { return Math.round(lerp(4, 10, Math.min(1, diff(G.stage) * 1.6))) + (G.hum - 1) * 2; }
 function spawnDuck(k) {
-  const far = lerp(210, 330, diff(G.stage));
+  const far = G.stage <= 6 ? 300 : lerp(280, 330, diff(G.stage));
   for (let i = 0; i < 30; i++) {
     let x = 60 + Math.random() * (WW - 120), y = 60 + Math.random() * (WH - 120);
     if (!k && i < 12 && G.ducks.length && Math.random() < 0.45) { const d = G.ducks[Math.floor(Math.random() * G.ducks.length)]; x = clamp(d.x + (Math.random() - 0.5) * 190, 60, WW - 60); y = clamp(d.y + (Math.random() - 0.5) * 190, 60, WH - 60); }
     const dn = Math.hypot(x - nest.x, y - nest.y);
-    if (dn < far || (G.stage <= 3 && dn > 420)) continue;
+    if (dn < far || (G.stage <= 3 && dn > 520)) continue;
     let ok = true;
     for (const q of L.lily) if (Math.hypot(q.x - x, q.y - y) < 72) ok = false;
     for (const q of L.whirl) if (Math.hypot(q.x - x, q.y - y) < 90) ok = false;
@@ -994,7 +1007,7 @@ function stepEnemies(dt, host) {
       } else if (e.st === 1 && e.t > 0.95) { e.st = 2; e.t = 0; if (onView(e.x, e.y)) tone(300, 0.15, "sine", 0.05, 640); }
       else if (e.st === 2 && e.t > HOP) {
         e.x = e.a; e.y = e.b; e.st = 0; e.t = 0; splash(e.x, e.y, "#dff6ff", 14, 190);
-        if (host) { e.cd = lerp(2.8, 1.7, f) + Math.random(); hitCircle(e.x, e.y, 32); }
+        if (host) { e.cd = lerp(2.8, 1.7, f) + Math.random(); for (const p of P.values()) if (p.tail.length > 6) e.cd *= 0.8; hitCircle(e.x, e.y, 32); }
       }
       if (e.st === 1 && e.t - dt <= 0 && onView(e.x, e.y)) snd.warn();
     } else { // 수달
@@ -1002,7 +1015,7 @@ function stepEnemies(dt, host) {
       const p = pickTarget(e.x, e.y, true);
       if (e.st === 0) {
         if (p && p.tail.length >= 3 && !inNest(p.x, p.y)) {
-          const s = p.seg[p.tail.length - 1], d = goTo(e, s.x, s.y, 112 + 48 * f, dt);
+          const s = p.seg[p.tail.length - 1], d = goTo(e, s.x, s.y, 112 + 48 * f + Math.min(30, Math.max(0, p.tail.length - 6) * 7), dt);
           if (d < 26 && p.cut <= 0 && p.inv <= 0 && !inNest(s.x, s.y)) { if (p.sh > 0) { ev("s", p.id); e.st = 1; e.c = 0; } else { e.c = p.tail[p.tail.length - 1] ? 2 : 1; ev("o", p.id); e.st = 1; } e.t = 0; }
         } else { if (e.t > 3 || !e.a) { e.t = 0; e.a = 100 + Math.random() * (WW - 200); e.b = 100 + Math.random() * (WH - 200); } goTo(e, e.a, e.b, 80, dt); }
         for (const q of P.values()) if (q.boost > 0 && Math.hypot(q.x - e.x, q.y - e.y) < 105) { e.st = 1; e.t = 0; e.c = 0; ev("r", 0, Math.round(e.x), Math.round(e.y), 0); break; }
@@ -1173,7 +1186,8 @@ function enterPhase(ph) {
   } else if (ph === "ending") {
     state = "ending"; uiT = 0; hushInput(); music.start(SONGS[0]); snd.clear(); flash("#fff7e6", 0.6); clearFx();
   } else if (ph === "over") {
-    state = "over"; uiT = 0; overSel = 0; hushInput(); music.stop(); newBest = score > best && score > 0; best = Math.max(best, score);
+    state = "over"; uiT = 0; overSel = 0; hushInput(); music.stop(); if (me()) score = me().score; // 끝나는 순간의 배달까지 점수에 넣어요
+    newBest = score > best && score > 0; best = Math.max(best, score);
     if (!sent) { sent = true; GameSDK.submitScore(score); }
     if (G.won || newBest) snd.clear(); else snd.cut();
     if (G.won) flash("#fff7c2", 0.3); else shake(7, 0.25);
@@ -1380,6 +1394,9 @@ function update(dt) {
     }
     if (me()) score = me().score;
   }
+  const left = stageTime(G.stage) - G.t, late = state === "play" && G.ph === "run" && left < 10;
+  if (late && !music.fast && left > 8.5) { banner("해가 지고 있어요! 서둘러요", "#ffb3a0", 2); snd.warn(); }
+  music.fast = late; music.rich = state === "ending" || (!!me() && me().tail.length >= 6);
   for (const h of hops) if (h.on) { h.t += dt; if (h.t > 0.42) { h.on = false; splash(nest.x, nest.y - 8, PAL.duck, 3, 110); } }
   flow(dt); if (state !== "ending") moveCam(dt);
   net(dt);
@@ -1609,6 +1626,26 @@ function drawBank() { // 연못 둘레 풀밭
   ctx.closePath(); ctx.fill("evenodd"); ctx.lineWidth = 5; ctx.strokeStyle = shade(c, -0.3); ctx.strokeRect(2, 2, WW - 4, WH - 4);
   for (let i = 0; i < 46; i++) { const side = i % 4, u = (Math.floor(i / 4) + hash2(i, 1) * 0.8) / 11.5, x = side === 0 ? u * WW : side === 1 ? WW + 14 : side === 2 ? u * WW : -14, y = side === 0 ? -8 : side === 1 ? u * WH : side === 2 ? WH + 20 : u * WH; if (!onView(x, y, 40)) continue; if (i % 5 === 0) stamp("reed", 48, 96, reedArt, x, y - 8, { rot: Math.sin(clock + i) * 0.05 }); else if (i % 3) blob(x, y, 13, 8, i % 2 ? "#a9adb8" : shade(c, 0.2), { outline: 2, line: shade(c, -0.45) }); else for (const q of [-5, 0, 5]) line([x + q, y + 5, x + q * 1.8, y - 11], shade(c, -0.25), 3); }
 }
+// 물속 겹: 천천히 흐르는 그림자와 물고기, 구역마다 다른 비침 (부딪히지 않는 장식이라 흐리게)
+function drawDeep() {
+  const z = seenZone, dark = shade(zc("water", 1), -0.35), ox = cam.x * 0.22, oy = cam.y * 0.22; // 연못보다 덜 움직여 깊어 보여요
+  for (let i = 0; i < 7; i++) { const x = ((hash2(i, 200) * 1500 + clock * (7 + i)) % 1500) - 200 + ox - 120, y = hash2(i, 201) * WH + oy - 100, w = 90 + hash2(i, 202) * 90; if (!onView(x, y, 190)) continue; oval(x, y, w, w * 0.3, dark, 0.1); oval(x + w * 0.4, y - w * 0.13, w * 0.6, w * 0.25, dark, 0.08); }
+  for (let i = 0; i < 9; i++) { // 물고기 그림자
+    const a = clock * (0.16 + hash2(i, 210) * 0.12) * (i % 2 ? 1 : -1) + i * 2, cx = 120 + hash2(i, 211) * 860, cy = 110 + hash2(i, 212) * 680, x = cx + Math.cos(a) * 130, y = cy + Math.sin(a) * 80; if (!onView(x, y, 50)) continue;
+    const d = i % 2 ? 1 : -1, wag = Math.sin(clock * 6 + i) * 5, koi = z < 2 && i % 3 === 0;
+    ctx.save(); ctx.translate(x, y); ctx.rotate(Math.atan2(Math.cos(a) * 80 * d, -Math.sin(a) * 130 * d)); ctx.globalAlpha = koi ? 0.42 : 0.25; ctx.fillStyle = koi ? PAL.beak : dark;
+    ctx.beginPath(); ctx.ellipse(0, 0, 19, 7, 0, 0, TAU); ctx.moveTo(-15, 0); ctx.lineTo(-30, wag - 8); ctx.lineTo(-26, wag); ctx.lineTo(-30, wag + 8); ctx.closePath(); ctx.fill(); if (koi) { ctx.fillStyle = "#fffaf0"; ctx.beginPath(); ctx.ellipse(2, -1, 5, 4, 0, 0, TAU); ctx.fill(); } ctx.restore(); ctx.globalAlpha = 1;
+  }
+  for (let i = 0; i < 26; i++) {
+    const x = 50 + hash2(i, 220 + z) * (WW - 100), y = 50 + hash2(i, 230 + z) * (WH - 100); if (!onView(x, y, 70)) continue; const sway = Math.sin(clock * 1.3 + i);
+    if (z === 0) { if (i % 2) for (let j = 0; j < 3; j++) { ctx.save(); ctx.translate(x + j * 9 + sway * 3, y + (j % 2) * 7); ctx.rotate(i + j * 2 + sway * 0.2); oval(0, 0, 5, 2.8, "#ffd3e2", 0.7); ctx.restore(); } } // 꽃잎
+    else if (z === 1) { for (let j = -1; j <= 1; j++) line([x + j * 5, y + 6, x + j * 9 + sway * 2, y - 11 + Math.abs(j) * 4], j ? "rgba(98,148,62,.55)" : "rgba(130,176,74,.6)", 2.6); oval(x, y + 7, 13, 3.5, "#ffffff", 0.22); } // 모
+    else if (z === 2) { ctx.save(); ctx.translate(x + sway * 5, y); ctx.rotate(i + sway * 0.15); oval(0, 0, 13, 4, i % 2 ? "#e2a14e" : "#c96f45", 0.6); line([-12, 0, 12, 0], "rgba(110,62,38,.5)", 1.2); ctx.restore(); if (i % 3 === 0) oval(x + 40, y + 12, 30 + sway * 6, 3, "#ffe3a8", 0.35); } // 가랑잎·노을빛
+    else if (z === 3) { const u = (clock * 0.7 + hash2(i, 240)) % 1; ringAt(x, y, 5 + u * 20, "#ffffff", 2, 0.45 * (1 - u), 0.55); ringAt(x, y, 2 + u * 10, "#ffffff", 1.5, 0.4 * (1 - u), 0.55); } // 잔비 파문
+    else { const k = 0.35 + 0.3 * Math.sin(clock * 2 + i * 1.9); ctx.globalAlpha = Math.max(0.08, k); for (let j = 0; j < 3; j++) { const a = (j * Math.PI) / 3 + i; line([x - Math.cos(a) * 7, y - Math.sin(a) * 7, x + Math.cos(a) * 7, y + Math.sin(a) * 7], "#eaf4ff", 1.8); } ctx.globalAlpha = 1; } // 물에 비친 별
+  }
+  if (z === 4) for (let i = 0; i < 7; i++) oval(cam.x - 60 + Math.sin(clock * 1.2 + i) * 7, cam.y - 90 + i * 15, 34 - Math.abs(i - 3) * 7, 4.5, "#fff8dc", 0.24); // 달그림자
+}
 function drawGround() { // 물 위에 깔리는 것
   if (seenZone < 4) for (let i = 0; i < 22; i++) { const x = 60 + hash2(i, L.s) * (WW - 120), y = 60 + hash2(i, L.s + 60) * (WH - 120); if (onView(x, y)) for (let j = 0; j < 6; j++) oval(x + Math.cos(j * 2.4 + i) * (5 + j * 3.4), y + Math.sin(j * 2.4 + i) * (3 + j * 2) + Math.sin(clock + i) * 1.2, 3.4 - j * 0.25, 2.3, j % 2 ? "#9fd08a" : "#6fae6a", 0.75); } // 개구리밥 (장식)
   for (const c of L.ice) {
@@ -1678,7 +1715,7 @@ function toWorld() { ctx.save(); ctx.translate(W / 2, (H + bandH()) / 2); ctx.sc
 /* ---- 연못 전체 그리기 ---- */
 function drawWorld() {
   tags.length = 0; ctx.save(); ctx.beginPath(); ctx.rect(0, bandH(), W, H - bandH()); ctx.clip();
-  beginShake(); drawPond(); toWorld(); drawBank(); drawGround();
+  beginShake(); drawPond(); toWorld(); drawDeep(); drawBank(); drawGround();
   if (G.boss && G.boss.k === "captain") drawDen();
   for (const q of L.lily) if (onView(q.x, q.y)) stamp(q.flower ? "lilyF" : "lily", 74, 74, () => lilyArt(q.flower), q.x, q.y + Math.sin(clock * 1.5 + q.x) * 1.5, { rot: q.rot + Math.sin(clock * 0.7 + q.y) * 0.05 });
   for (const q of L.turtle) { const p = turtleAt(q, G.t); if (onView(p.x, p.y)) { oval(p.x, p.y + 12, 42, 22, "#ffffff", 0.25); stamp("turtle", 110, 76, turtleArt, p.x, p.y + Math.sin(clock * 2 + q.ph) * 2, { flip: p.dir < 0, rot: Math.sin(clock * 4 + q.ph) * 0.04 }); } }
@@ -1801,8 +1838,8 @@ function draw() {
   if (state === "title" || state === "join" || state === "lobby") {
     drawTitleScene();
     if (state !== "title") return drawLobby();
-    const y = Math.max(bandH() * 0.7 + 70, H * 0.36); drawTitle("꽥꽥! 노라라 아기오리 기차", "방향키나 끌기로 헤엄쳐 둥지까지!", y);
-    const s = "물장구: 스페이스 · 버튼", w = 200, ty = y + fitSize(170) / 2 + 20; rrectPath(W / 2 - w / 2, ty - 14, w, 28, 14); ctx.fillStyle = "rgba(43,45,66,.72)"; ctx.fill(); text(s, W / 2, ty, 14, "center", "bold", "#ffffff"); return;
+    const y = Math.max(bandH() * 0.7 + 70, H * 0.36); drawTitle("꽥꽥! 노라라 아기오리 기차", "아기오리를 모아서 둥지까지 데려와요", y);
+    const s = "방향키·끌기로 헤엄 · 스페이스로 물장구", w = 290, ty = y + fitSize(170) / 2 + 20; rrectPath(W / 2 - w / 2, ty - 14, w, 28, 14); ctx.fillStyle = "rgba(43,45,66,.72)"; ctx.fill(); text(s, W / 2, ty, 14, "center", "bold", "#ffffff"); return;
   }
   if (state === "ending") { drawEnding(); drawFx(); drawDirector(); return; }
   drawWorld(); drawBand(clamp(G.t / stageTime(G.stage), 0, 1)); ctx.fillStyle = shade(zc("bank"), -0.1); ctx.fillRect(0, bandH() - 5, W, 5);
